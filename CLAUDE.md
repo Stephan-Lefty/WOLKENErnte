@@ -425,6 +425,25 @@ gehabt, alles wäre »dieselbe Aufnahme« gewesen.
 Anlauf trennte am Doppelpunkt und übergab den Rest als `remote`; rclone
 antwortete »directory not found«, obwohl der Ordner existierte.
 
+**Ein modaler Dialog darf nicht aus `aboutToShow` heraus aufgehen.** Die
+Untermenüs »Bilder holen aus« und »In der Cloud aufräumen« füllen sich beim
+Aufklappen: leeren, Zugänge erfragen, neu bauen. Zum Erfragen startet der
+rclone-Dienst, und bei verschlüsseltem Konfigurat verlangte der dort das
+Kennwort. Ein modaler Dialog startet eine **verschachtelte
+Ereignisschleife**, und während die läuft, feuert Qts Aufklapp-Zeitgeber auf
+ein Menü, dessen Einträge gerade gelöscht wurden – `QMenu::internalDelayedPopup`,
+Segmentierungsfehler.
+
+Es traf nur den **ersten** Cloudzugriff je Programmlauf; danach läuft der Dienst
+und es wird nicht mehr gefragt. Deshalb lag es von Ende August bis zum
+02.12.2026 unbemerkt da. Und es sah nach einem Kennwortproblem aus, weil bei
+*falschem* Kennwort ordentlich eine Meldung kam – der Absturz brauchte das
+**richtige**. Gefunden hat es nicht das Nachdenken, sondern `coredumpctl`: fünf
+Kerndateien, und die erste Zeile des Stapelabzugs nannte das Menü.
+
+Jetzt steht dort ein Eintrag »Zugangsdaten entsperren …«, der fragt, wenn das
+Menü wieder zu ist.
+
 **Qt beachtet die EXIF-Aufnahmerichtung nicht von allein.**
 `QPixmap.load()` zeigt hochkant gehaltene Bilder auf der Seite; im
 Raster fiel es nicht auf, weil die Vorschaubilder von Pillow kommen.
