@@ -227,6 +227,57 @@ def neu_anmelden(name: str) -> int:
     return 0
 
 
+def loeschen(name: str, *, ohne_rueckfrage: bool = False) -> int:
+    """Einen Zugang aus den Zugangsdaten entfernen.
+
+    **Das löscht nichts in der Wolke** – nur den Eintrag, mit dem
+    WOLKENErnte sich dort anmeldet. Der Satz steht in der Rückfrage,
+    weil »löschen« an dieser Stelle nach mehr klingt, als es ist, und
+    weil das Gegenteil (jemand glaubt, damit seine Bilder loszuwerden)
+    teuer wäre.
+
+    Die Rückfrage verlangt den Namen zum Abtippen. Ein »j« ist zu
+    schnell getippt, und im Zweifel steht der falsche Zugang auf dem
+    Spiel.
+    """
+    pfad = konfiguration()
+    if not pfad.exists():
+        print("Es gibt noch keine Zugangsdaten.")
+        return 1
+    pfad.chmod(0o600)
+
+    try:
+        with Dienst.starten(
+                pfad, kennwort_holen=kennwort_vom_terminal) as dienst:
+            vorhanden = dienst.remotes()
+            if name not in vorhanden:
+                print(f"»{name}« steht nicht in den Zugangsdaten.")
+                print(f"Vorhanden: {', '.join(vorhanden) or 'keine'}")
+                return 1
+
+            if not ohne_rueckfrage:
+                print(f"\nDen Zugang »{name}« entfernen?")
+                print("In der Wolke wird dabei nichts gelöscht – nur die "
+                      "Anmeldedaten hier.")
+                print("Bereits geerntete Bilder bleiben im Archiv.")
+                try:
+                    if input(f"  Zum Bestätigen »{name}« eintippen: "
+                             ).strip() != name:
+                        print("Abgebrochen.")
+                        return 1
+                except (EOFError, KeyboardInterrupt):
+                    print("\nAbgebrochen.")
+                    return 1
+
+            dienst.rufen("config/delete", {"name": name})
+            print(f"»{name}« entfernt. "
+                  f"Verbleibend: {', '.join(dienst.remotes()) or 'keine'}")
+    except RcloneFehler as fehler:
+        print(f"\n{fehler}")
+        return 1
+    return 0
+
+
 def nextcloud_anlegen(name: str, adresse: str, benutzer: str) -> int:
     """Einen Nextcloud-Zugang einrichten."""
     print(f"Nextcloud-Zugang »{name}« einrichten\n")

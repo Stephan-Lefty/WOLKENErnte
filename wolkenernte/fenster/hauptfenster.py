@@ -385,6 +385,9 @@ class Hauptfenster(QMainWindow):
         eintrag = menue.addAction("Bei einer Cloud anmelden …")
         eintrag.triggered.connect(self._zugang_anlegen)
 
+        eintrag = menue.addAction("Zugänge verwalten …")
+        eintrag.triggered.connect(self._zugaenge_verwalten)
+
         self.holen_menue = menue.addMenu("Bilder holen aus")
         self.holen_menue.aboutToShow.connect(self._zugaenge_auffrischen)
 
@@ -466,6 +469,21 @@ class Hauptfenster(QMainWindow):
         from .hilfe import ueber
 
         self._hilfeseite_zeigen(ueber)
+
+    def _zugaenge_verwalten(self) -> None:
+        """Zugänge ansehen, neu anmelden, entfernen.
+
+        **Ein eigener Menüpunkt, kein Knopf im Untermenü.** Die
+        Untermenüs füllen sich beim Aufklappen und dürfen dabei keinen
+        Dialog öffnen – das war der Absturz vom 02.12.2026. Hier ist
+        das Menü bereits zu.
+        """
+        from .zugaenge import Zugangsliste
+
+        dienst = self._dienst()
+        if dienst is None:
+            return
+        Zugangsliste(dienst, self).exec()
 
     def _muss_entsperrt_werden(self) -> bool:
         """Ob ein Kennwort nötig wäre, das noch niemand eingegeben hat."""
@@ -707,6 +725,12 @@ class Hauptfenster(QMainWindow):
                 f"bleiben liegen – nichts löschen, bevor das geklärt ist.")
             return
 
+        # **Erst hier vermerken**, nachdem jede Datei nachgewiesen ist.
+        # Ein Eintrag »eingelesen«, hinter dem kein vollständiger Lauf
+        # steht, ist schlimmer als keiner: Er sagt beim nächsten Mal,
+        # man könne dieses Paket überspringen.
+        self._einlesung_vermerken(dialog.ausgewaehlt, bilanz)
+
         text = (f"Geholt:\n\n{bilanz}\n\n"
                 f"Nachgewiesen: alle {nachweis.geprueft} Dateien des "
                 f"Exports liegen im Archiv.")
@@ -715,6 +739,26 @@ class Hauptfenster(QMainWindow):
             return
 
         self._takeout_loeschen(dialog.ausgewaehlt, text)
+
+    def _einlesung_vermerken(self, teile, bilanz) -> None:
+        """Festhalten, wann dieser Export gelesen wurde.
+
+        Scheitert das – etwa weil die Datenbank gerade belegt ist –,
+        bleibt es dabei: Ein fehlender Vermerk ist ärgerlich, ein
+        Abbruch nach einem geglückten Lauf wäre schlimmer.
+        """
+        from datetime import datetime
+
+        from ..takeout import einlesung_merken, stamm
+
+        try:
+            einlesung_merken(
+                self.archiv, stamm(teile[0]), list(teile),
+                gelesen_am=datetime.now(),
+                geholt=getattr(bilanz, "uebernommen", 0),
+                uebergangen=getattr(bilanz, "doppelt", 0))
+        except Exception:  # noqa: BLE001
+            pass
 
     def _takeout_loeschen(self, teile, was_geschah: str) -> None:
         """Die ZIP-Dateien wegräumen – nach einer letzten Rückfrage.

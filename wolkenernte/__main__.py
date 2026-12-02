@@ -148,6 +148,12 @@ def main(argv: list[str] | None = None) -> int:
         "anmelden",
         help="die Anmeldung eines Zugangs erneuern (abgelaufenes Token)")
     q.add_argument("name", help="der Zugang, etwa drive")
+    q = zugaenge.add_parser(
+        "loeschen",
+        help="einen Zugang entfernen (in der Wolke wird nichts gelöscht)")
+    q.add_argument("name", help="der Zugang, etwa drive")
+    q.add_argument("--ohne-rueckfrage", action="store_true",
+                   help="nicht nachfragen – für Skripte")
 
     p = unter.add_parser("ernten", help="Bilder aus Quellen ins Archiv holen")
     p.add_argument("archiv", type=Path)
@@ -258,13 +264,22 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     if werte.befehl == "zugang":
-        from .zugang import anlegen, neu_anmelden, nextcloud_anlegen, zeigen
+        from .zugang import (
+            anlegen,
+            loeschen,
+            neu_anmelden,
+            nextcloud_anlegen,
+            zeigen,
+        )
         if werte.zugangsbefehl == "nextcloud":
             return nextcloud_anlegen(werte.name, werte.adresse, werte.benutzer)
         if werte.zugangsbefehl == "neu":
             return anlegen(werte.art, werte.name)
         if werte.zugangsbefehl == "anmelden":
             return neu_anmelden(werte.name)
+        if werte.zugangsbefehl == "loeschen":
+            return loeschen(werte.name,
+                            ohne_rueckfrage=werte.ohne_rueckfrage)
         return zeigen()
 
     archiv = werte.archiv.expanduser() if werte.archiv else None

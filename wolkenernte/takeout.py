@@ -25,6 +25,7 @@ import re
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from types import TracebackType
 
@@ -249,3 +250,92 @@ class Archiv:
         spur: TracebackType | None,
     ) -> None:
         self.schliessen()
+
+
+# -- Was schon einmal eingelesen wurde -------------------------------------
+
+@dataclass(frozen=True)
+class Einlesung:
+    """Ein Export, der schon einmal durchgelaufen ist."""
+
+    stamm: str
+    teile: int
+    bytes: int
+    gelesen_am: datetime
+    geholt: int = 0
+    uebergangen: int = 0
+
+
+def einlesung_merken(archiv: Path, stamm_: str, teile: list[Path], *,
+                     gelesen_am: datetime, geholt: int = 0,
+                     uebergangen: int = 0) -> None:
+    """Festhalten, dass dieser Export eingelesen wurde.
+
+    **Erst nach dem Nachweis aufrufen, nicht davor.** Ein Vermerk
+    »eingelesen«, hinter dem kein vollständiger Lauf steht, ist
+    schlimmer als keiner: Er sagt beim nächsten Mal, man könne das
+    Paket überspringen.
+
+    Der Zeitpunkt wird **übergeben**, nicht hier genommen – so lässt
+    sich die Funktion prüfen, ohne an der Uhr zu drehen.
+    """
+    from .bestand import Bestand
+
+    bestand = Bestand(archiv)
+    try:
+        bestand.db.execute(
+            "INSERT INTO einlesung "
+            "  (stamm, teile, bytes, gelesen_am, geholt, uebergangen) "
+            "VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(stamm) DO UPDATE SET "
+            "  teile=excluded.teile, bytes=excluded.bytes, "
+            "  gelesen_am=excluded.gelesen_am, geholt=excluded.geholt, "
+            "  uebergangen=excluded.uebergangen",
+            (stamm_, len(teile), sum(p.stat().st_size for p in teile),
+             gelesen_am.isoformat(timespec="seconds"), geholt, uebergangen))
+        bestand.db.commit()
+    finally:
+        bestand.db.close()
+
+
+def einlesungen(archiv: Path) -> dict[str, Einlesung]:
+    """Alle vermerkten Exporte, nach Stamm.
+
+    Gibt ein leeres Verzeichnis zurück, wenn es die Datenbank noch
+    nicht gibt oder sie von einer älteren Fassung stammt – ein Archiv
+    ohne diese Tabelle ist kein Fehlerfall, sondern der Normalzustand
+    vor dieser Fassung.
+    """
+    import sqlite3
+
+    from .bestand import ORT
+
+    # **Nur lesend**, und ohne die Datenbank anzulegen: Dieser Dialog
+    # geht auch auf, bevor je etwas erfasst wurde.
+    ort = archiv / ORT
+    if not ort.exists():
+        return {}
+    try:
+        db = sqlite3.connect(f"file:{ort}?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error:
+        return {}
+    try:
+        zeilen = db.execute(
+            "SELECT stamm, teile, bytes, gelesen_am, geholt, uebergangen "
+            "FROM einlesung").fetchall()
+    except sqlite3.DatabaseError:
+        # Ein Archiv von vor dieser Fassung hat die Tabelle nicht. Das
+        # ist der Normalzustand, kein Fehler.
+        return {}
+    finally:
+        db.close()
+
+    gefunden: dict[str, Einlesung] = {}
+    for stamm_, teile, bytes_, wann, geholt, uebergangen in zeilen:
+        try:
+            zeitpunkt = datetime.fromisoformat(wann)
+        except (TypeError, ValueError):
+            continue
+        gefunden[stamm_] = Einlesung(stamm_, teile, bytes_, zeitpunkt,
+                                     geholt, uebergangen)
+    return gefunden

@@ -277,3 +277,137 @@ def in_worten(ergebnis: Voransicht) -> list[str]:
             f"verspricht darum eher zu viel. Der Lauf selbst übergeht sie "
             f"trotzdem; »erfassen« räumt das auf.")
     return zeilen
+
+
+@dataclass(frozen=True)
+class Quellenstand:
+    """Was aus einer Quelle im Archiv liegt, zeitlich."""
+
+    quelle: str
+    bilder: int
+    aeltestes: str = ""
+    neuestes: str = ""
+    ohne_datum: int = 0
+
+
+def stand_je_quelle(archiv: Path) -> list[Quellenstand]:
+    """Je Quelle: wie viele Bilder, und von wann das neueste ist.
+
+    **Die Frage dahinter ist praktisch**: Ab welchem Datum muss der
+    nächste Takeout greifen? Sie ließ sich bisher nur beantworten,
+    indem man einen Export anforderte und hinterher an der
+    Dublettenprüfung ablas, wie viel davon neu war.
+
+    ``ohne_datum`` gehört dazu und ist keine Nebensache. Im Bestand des
+    Entwicklers tragen 1.799 Bilder kein Aufnahmedatum; sie können in
+    »neuestes« nicht vorkommen. Ohne diese Zahl läse jemand die Angabe
+    als »das neueste Bild überhaupt«, und das ist sie nicht.
+    """
+    from .bestand import ORT as DB_ORT
+
+    # **Nur lesend.** Dieselbe Verbindungsart wie oben in dieser Datei:
+    # Die Angabe wird womöglich gezeigt, während nebenan ein Einlesen
+    # läuft; ein Leser darf dabei nichts anfassen.
+    ort = archiv / DB_ORT
+    if not ort.exists():
+        return []
+    try:
+        db = sqlite3.connect(f"file:{ort}?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error:
+        return []
+    try:
+        zeilen = db.execute("""
+            SELECT f.quelle,
+                   COUNT(DISTINCT b.id),
+                   MIN(NULLIF(SUBSTR(b.aufgenommen, 1, 10), '')),
+                   MAX(NULLIF(SUBSTR(b.aufgenommen, 1, 10), '')),
+                   SUM(CASE WHEN b.aufgenommen IS NULL
+                              OR b.aufgenommen = '' THEN 1 ELSE 0 END)
+            FROM fundort f JOIN bild b ON b.id = f.bild_id
+            GROUP BY f.quelle
+            ORDER BY 4 DESC, 1
+        """).fetchall()
+    except sqlite3.DatabaseError:
+        return []
+    finally:
+        db.close()
+
+    return [Quellenstand(quelle=q, bilder=n or 0, aeltestes=a or "",
+                         neuestes=b or "", ohne_datum=ohne or 0)
+            for q, n, a, b, ohne in zeilen]
+
+
+#: Woran ein Fundort als Google-Takeout zu erkennen ist.
+#:
+#: **Am Pfad innerhalb des Archivs, nicht am Dateinamen.** Der erste
+#: Anlauf prüfte auf »takeout-« im ZIP-Namen und wäre an echten Daten
+#: gescheitert: Im Download-Ordner des Entwicklers lag am 02.12.2026
+#: ein Export, den Google »Photos-1.zip« genannt hatte. Innen sieht
+#: jeder Takeout gleich aus – der oberste Ordner heißt ``Takeout``,
+#: gleich wie die ZIP heißt und gleich in welcher Sprache der Ordner
+#: darunter (»Google Fotos« oder »Google Photos«) steht.
+#:
+#: Der Dateiname bleibt als zweites Zeichen stehen, weil er bei älteren
+#: Exporten trägt und nichts kostet. Ein entpackter Ordner, den jemand
+#: selbst benannt hat, zählt bewusst **nicht** mit: Wann der entstand,
+#: weiß niemand.
+AUS_TAKEOUT = "takeout"
+
+
+def _ist_takeout(quelle: str, pfade: list[str]) -> bool:
+    """Ob diese Quelle ein Google-Takeout war."""
+    if quelle.lower().startswith(AUS_TAKEOUT):
+        return True
+    return any(p.startswith("Takeout/") for p in pfade)
+
+
+def neuestes_aus_takeout(archiv: Path) -> Quellenstand | None:
+    """Der jüngste Stand über alle eingelesenen Takeout-Exporte.
+
+    Gibt ``None`` zurück, wenn noch keiner eingelesen wurde – dann ist
+    »kein Datum« die richtige Auskunft und nicht etwa das heutige.
+    """
+    pfade = _pfadproben(archiv)
+    aus_takeout = [s for s in stand_je_quelle(archiv)
+                   if _ist_takeout(s.quelle, pfade.get(s.quelle, []))]
+    if not aus_takeout:
+        return None
+    neuester = max(aus_takeout, key=lambda s: s.neuestes)
+    return Quellenstand(
+        quelle=f"{len(aus_takeout)} Export(e)",
+        bilder=sum(s.bilder for s in aus_takeout),
+        aeltestes=min((s.aeltestes for s in aus_takeout if s.aeltestes),
+                      default=""),
+        neuestes=neuester.neuestes,
+        ohne_datum=sum(s.ohne_datum for s in aus_takeout),
+    )
+
+
+def _pfadproben(archiv: Path, je_quelle: int = 3) -> dict[str, list[str]]:
+    """Ein paar Pfade je Quelle – genug, um die Herkunft zu erkennen.
+
+    **Nicht alle.** Es geht um die Frage, ob eine Quelle ein Takeout
+    war; dafür genügen wenige Zeilen, und bei 21.000 Fundorten je
+    Quelle wäre alles zu lesen Verschwendung.
+    """
+    from .bestand import ORT as DB_ORT
+
+    ort = archiv / DB_ORT
+    if not ort.exists():
+        return {}
+    try:
+        db = sqlite3.connect(f"file:{ort}?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error:
+        return {}
+    gefunden: dict[str, list[str]] = {}
+    try:
+        for quelle, in db.execute("SELECT DISTINCT quelle FROM fundort"):
+            gefunden[quelle] = [
+                p for p, in db.execute(
+                    "SELECT pfad FROM fundort WHERE quelle = ? LIMIT ?",
+                    (quelle, je_quelle))]
+    except sqlite3.DatabaseError:
+        return {}
+    finally:
+        db.close()
+    return gefunden

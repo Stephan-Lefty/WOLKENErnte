@@ -58,7 +58,7 @@ from PySide6.QtWidgets import (
 
 from ..bestandsliste import umfang
 from ..einstellungen import letzter_takeout_ordner, takeout_ordner_merken
-from ..farben import GRAU_MITTE, ROT_HELL
+from ..farben import BLAU, GRAU_MITTE, ROT_HELL
 from ..takeout import Archiv as Takeout
 from ..takeout import TakeoutFehler, exporte_im_ordner
 from ..takeout import stamm as _stamm_von
@@ -122,9 +122,15 @@ class TakeoutWaehlen(QDialog):
         oben.addWidget(ordner_knopf)
         oben.addWidget(dateien_knopf)
 
+        self.stand = QLabel(self._standzeile())
+        self.stand.setWordWrap(True)
+        self.stand.setStyleSheet(
+            f"padding: .5em .6em; border-left: 3px solid {BLAU};")
+
         self.baum = QTreeWidget()
-        self.baum.setHeaderLabels(["Export", "Teile", "Größe"])
-        self.baum.setColumnWidth(0, 380)
+        self.baum.setHeaderLabels(
+            ["Export", "Teile", "Größe", "Zuletzt eingelesen"])
+        self.baum.setColumnWidth(0, 340)
         self.baum.itemChanged.connect(self._angehakt)
         _einblenden(self.baum, "Gefundene Takeout-Exporte")
 
@@ -155,6 +161,7 @@ class TakeoutWaehlen(QDialog):
 
         aufbau = QVBoxLayout(self)
         aufbau.addLayout(oben)
+        aufbau.addWidget(self.stand)
         aufbau.addWidget(self.baum, 1)
         aufbau.addWidget(self.vorschau)
         aufbau.addWidget(self.loeschen)
@@ -163,6 +170,33 @@ class TakeoutWaehlen(QDialog):
         self._ordner_lesen()
 
     # -- Ordner und Baum ---------------------------------------------------
+
+    def _standzeile(self) -> str:
+        """Ab wann der nächste Export greifen muss – in einem Satz.
+
+        **Das ist die Zahl, nach der man beim Anfordern gefragt wird**,
+        und sie war bisher nirgends abzulesen. Wer sie nicht hat, lädt
+        den ganzen Bestand erneut herunter und erfährt erst hinterher
+        an der Dublettenprüfung, wie wenig davon neu war.
+
+        Die Bilder ohne Aufnahmedatum stehen dabei: Sie können in
+        einem »neuestes« nicht vorkommen, und ohne diesen Zusatz läse
+        sich die Angabe als eine Aussage über den ganzen Bestand.
+        """
+        from ..vorpruefung import neuestes_aus_takeout
+
+        stand = neuestes_aus_takeout(self.archiv)
+        if stand is None or not stand.neuestes:
+            return ("Aus diesem Archiv wurde noch kein Google-Takeout "
+                    "eingelesen.")
+        jahr, monat, tag = stand.neuestes.split("-")
+        satz = (f"Das neueste Bild aus einem Takeout ist vom "
+                f"<b>{tag}.{monat}.{jahr}</b> – ab diesem Tag muss der "
+                f"nächste Export greifen.")
+        if stand.ohne_datum:
+            satz += (f" ({stand.ohne_datum} Bilder tragen gar kein "
+                     f"Aufnahmedatum und zählen hier nicht mit.)")
+        return satz
 
     def _ordner_waehlen(self) -> None:
         gewaehlt = QFileDialog.getExistingDirectory(
@@ -245,12 +279,27 @@ class TakeoutWaehlen(QDialog):
             self._knopf_setzen(False)
             return
 
+        from ..takeout import einlesungen
+
+        schon = einlesungen(self.archiv)
         for stamm, teile in gruppen.items():
+            vermerk = schon.get(stamm)
             zeile = QTreeWidgetItem(self.baum, [
                 stamm,
                 str(len(teile)),
                 umfang(sum(p.stat().st_size for p in teile)),
+                (vermerk.gelesen_am.strftime("%d.%m.%Y %H:%M")
+                 if vermerk else ""),
             ])
+            if vermerk:
+                # **Nicht sperren, nur kennzeichnen.** Ein Export
+                # erneut einzulesen ist nicht falsch - die
+                # Dublettenprüfung übergeht ohnehin, was schon da ist.
+                # Falsch wäre nur, es unwissentlich zu tun.
+                zeile.setToolTip(
+                    3, f"Am {vermerk.gelesen_am:%d.%m.%Y um %H:%M} "
+                       f"eingelesen: {vermerk.geholt} geholt, "
+                       f"{vermerk.uebergangen} als Dublette übergangen.")
             zeile.setData(0, Qt.ItemDataRole.UserRole, teile)
             zeile.setFlags(zeile.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             zeile.setCheckState(0, Qt.CheckState.Unchecked)
@@ -260,7 +309,7 @@ class TakeoutWaehlen(QDialog):
             # Nahtstellen und merkt es nicht.
             for teil in teile:
                 QTreeWidgetItem(zeile, [teil.name, "",
-                                        umfang(teil.stat().st_size)])
+                                        umfang(teil.stat().st_size), ""])
             zeile.setExpanded(len(gruppen) == 1)
 
         self.vorschau.setText(
@@ -384,10 +433,19 @@ class TakeoutArbeit(QObject):
             # diesen Lauf**, nicht aus der Datenbank. Die Vorschau
             # durfte der Datenbank glauben, weil sie nur eine Zahl
             # anzeigt; hier hängt ein Löschen daran.
+            # **Der Text sagt, was läuft, und dass es dauert.**
+            # »Archiv durchsehen« stand vorher da und ließ offen, warum
+            # ein Fortschrittsbalken minutenlang kriecht. »Datenbank
+            # wird aktualisiert« wäre hier falsch gewesen - geschrieben
+            # wird beim Erfassen, hier wird gelesen und gerechnet. Bei
+            # 15.191 Dateien und 31 GB sind das einige Minuten, in denen
+            # nichts kaputtgeht; genau das soll dastehen.
             self.schritt.emit("Nachweisen, dass alles angekommen ist", 0, 0)
             vorhanden = archiv_kennungen(
                 self.archiv,
-                lambda n, g: self.schritt.emit("Archiv durchsehen", n, g))
+                lambda n, g: self.schritt.emit(
+                    "Archiv wird geprüft – habe noch etwas Geduld",
+                    n, g))
             with Takeout(self.teile) as quelle:
                 nachweis = nachweis_fuehren(self.archiv, quelle, erstes.name,
                                             vorhanden=vorhanden)

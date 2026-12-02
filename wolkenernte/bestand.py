@@ -84,6 +84,26 @@ CREATE TABLE IF NOT EXISTS bild_schlagwort (
     PRIMARY KEY (bild_id, schlagwort_id)
 );
 
+-- Wann welcher Takeout-Export eingelesen wurde.
+--
+-- **Nach Export, nicht nach einzelner ZIP.** Google zerlegt einen
+-- Export in »…-001.zip«, »…-002.zip« und so fort; nur alle zusammen
+-- ergeben ein vollständiges Paket, und so werden sie auch eingelesen.
+-- Ein Datum je Teildatei legte nahe, man könne Teile einzeln nehmen.
+--
+-- Der Schlüssel ist der gemeinsame Stamm des Dateinamens. Der trägt
+-- bei Google den Zeitpunkt des Exports und ist damit von sich aus
+-- eindeutig; die Größe steht daneben, damit auffällt, wenn jemand
+-- unter demselben Namen etwas anderes vorlegt.
+CREATE TABLE IF NOT EXISTS einlesung (
+    stamm      TEXT PRIMARY KEY,
+    teile      INTEGER NOT NULL,
+    bytes      INTEGER NOT NULL,
+    gelesen_am TEXT NOT NULL,
+    geholt     INTEGER NOT NULL DEFAULT 0,
+    uebergangen INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE INDEX IF NOT EXISTS bild_zeit ON bild(aufgenommen);
 CREATE INDEX IF NOT EXISTS bild_ort  ON bild(breite, laenge);
 """
