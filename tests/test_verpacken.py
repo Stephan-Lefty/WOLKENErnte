@@ -91,19 +91,56 @@ class DieFassungStehtNurAnEinerStelle(unittest.TestCase):
 
     `pkgver()` im Arch-Bauer liest sie aus `__init__.py`; der AUR-Bauer
     muss sie dagegen fest hineinschreiben, weil er aus einem
-    veröffentlichten Quellarchiv baut – `nachziehen.py` setzt sie. Dieser
-    Test fängt nur, dass die beiden Zahlen gleich bleiben.
+    **veröffentlichten** Quellarchiv baut.
+
+    **Darum wird nicht auf Gleichheit geprüft.** Zwischen dem
+    Versionssprung und der Veröffentlichung hinkt das AUR-Paket
+    notwendig hinterher: `nachziehen.py` rechnet die Prüfsumme aus dem
+    Quellarchiv, und das gibt es vor dem Release nicht. Ein Test auf
+    Gleichheit wäre in genau diesem Fenster rot – also immer dann, wenn
+    man gerade eine Fassung fertig macht. Er schlug prompt beim ersten
+    Versuch zu, am Tag seiner Entstehung.
+
+    Was wirklich gelten muss: Das AUR-Paket darf **nie eine Fassung
+    behaupten, die es nicht gibt**.
     """
 
-    def test_aur_pkgver_passt_zur_programmfassung(self) -> None:
-        import re
+    @staticmethod
+    def _zahlen(fassung: str) -> tuple[int, ...]:
+        return tuple(int(teil) for teil in fassung.split("."))
 
-        from wolkenernte import __version__
+    def _aur_pkgver(self) -> str:
+        import re
 
         inhalt = (VERPACKEN / "aur" / "PKGBUILD").read_text("utf-8")
         treffer = re.search(r"^pkgver=(.+)$", inhalt, re.M)
         self.assertIsNotNone(treffer, "pkgver= steht nicht im AUR-PKGBUILD")
-        self.assertEqual(
-            treffer.group(1).strip(), __version__,
-            "AUR-PKGBUILD und wolkenernte/__init__.py sind auseinander – "
+        return treffer.group(1).strip()
+
+    def test_aur_ist_nie_voraus(self) -> None:
+        from wolkenernte import __version__
+
+        self.assertLessEqual(
+            self._zahlen(self._aur_pkgver()), self._zahlen(__version__),
+            "Das AUR-Paket nennt eine Fassung, die es nicht gibt")
+
+    def test_aur_haengt_hoechstens_eine_fassung_zurueck(self) -> None:
+        """Sonst bleibt es über Fassungen hinweg liegen – wie bei MailBurg."""
+        from wolkenernte import __version__
+
+        aur, jetzt = self._zahlen(self._aur_pkgver()), self._zahlen(__version__)
+        if aur == jetzt:
+            return
+        self.assertEqual(aur[:2], jetzt[:2],
+                         "AUR-Paket hängt mehr als eine Fassung zurück – "
+                         "verpacken/aur/nachziehen.py laufen lassen")
+        self.assertGreaterEqual(
+            aur[2] + 1, jetzt[2],
+            "AUR-Paket hängt mehr als eine Fassung zurück – "
             "verpacken/aur/nachziehen.py laufen lassen")
+
+    def test_die_pruefsumme_steht_dabei(self) -> None:
+        """Ein PKGBUILD mit SKIP lädt ungeprüft herunter."""
+        inhalt = (VERPACKEN / "aur" / "PKGBUILD").read_text("utf-8")
+        self.assertIn("sha256sums=", inhalt)
+        self.assertNotIn("SKIP", inhalt)

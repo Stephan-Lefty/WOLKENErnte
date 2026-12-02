@@ -4,21 +4,86 @@
 
 Alle nennenswerten Änderungen an WOLKENErnte. Neueste zuerst.
 
-## Unveröffentlicht
+## 0.5.3 – 2026-12-02
 
-**Eine abgelaufene Google-Anmeldung schickte in die Irre.** rclone schreibt bei
-leerem Token selbst einen Befehl in die Meldung: *please run »rclone config
-reconnect drive:«*. Genau so getippt greift der aber auf **rclones eigenes**
-Konfigurat unter `~/.config/rclone/` zu – WOLKENErnte benutzt ein getrenntes
-unter `~/.config/wolkenernte/`. Dort gibt es den Zugang nicht, und die Antwort
-wäre »didn't find section in config file«: ein zweiter Fehler, der nach einem
-dritten Problem aussieht.
+### Behoben
 
-Der Urtext bleibt jetzt stehen – wer ihn sucht, findet rclones eigene Doku –,
-aber darunter steht der Befehl mit `--config` und dem richtigen Pfad. Der
-Zugangsname wird dabei **aus der Meldung gelesen**, nicht aus dem Aufruf
-geraten: Bei einem Crypt- oder Union-Zugang nennt rclone den darunterliegenden,
-und der ist der, den man neu anmelden muss.
+**Ohne Takeout-JSON ging das Aufnahmedatum verloren.** Wer eine selbst gepackte
+ZIP einliest – flache Pfade, kein `Takeout`-Ordner, keine JSON-Dateien –, bekam
+seine Bilder korrekt einsortiert und trotzdem **ohne Datum in der Datenbank**.
+`ernten` liest das EXIF und legte sie richtig nach `2026-09`, `2026-10`,
+`2026-11`; `erfassen` las nur die JSONs.
+
+Das Ergebnis war die unangenehmste Sorte Fehler: Die Dateien lagen im richtigen
+Jahresordner und fehlten zugleich in jedem Zeitfilter. Nichts schlug fehl.
+Sichtbar wurde es allein an der Zahl der undatierten Bilder, die am eigenen
+Bestand von 1.799 auf 2.137 stieg – genau um die 338 neuen.
+
+Jetzt fragt `erfassen` das Bild selbst, wenn keine JSON danebenliegt. **Nur das
+EXIF, nicht die Dateizeit:** Die kann von einem Kopiervorgang stammen und wäre
+dann eine Erfindung. Videos werden gar nicht erst durchgelesen – sie tragen
+kein EXIF, und bei 8 MB je Datei ist das kein theoretischer Einwand. Ein
+vorhandenes Datum bleibt unberührt.
+
+*Wer das schon erlebt hat, holt es nach:* `wolkenernte erfassen <Archiv>` über
+das Archiv selbst trägt die fehlenden Daten aus dem EXIF nach. Bildschirmfotos
+und Videos ohne eingebettetes Datum bleiben undatiert.
+
+**»Geholt: 0« stand auch nach 338 geholten Bildern da.** `ernten` liefert einen
+Rückgabewert für die Kommandozeile, und der ist `0` für »gelaufen«. Das Fenster
+zeigte genau diesen Wert an und hat damit **nie** eine echte Zahl gezeigt. Neu
+ist `ernten_mit_bilanz()`; `ernten()` bleibt unverändert, weil die
+Kommandozeile daran hängt.
+
+**Eine abgelaufene Anmeldung schickte in die Irre.** rclone schreibt bei leerem
+Token selbst einen Befehl in die Meldung: *please run »rclone config reconnect
+drive:«*. Genau so getippt greift der auf **rclones eigenes** Konfigurat unter
+`~/.config/rclone/` zu – WOLKENErnte benutzt ein getrenntes. Dort gibt es den
+Zugang nicht, und die Antwort wäre »didn't find section in config file«: ein
+zweiter Fehler, der nach einem dritten Problem aussieht.
+
+### Neu
+
+**`wolkenernte zugang anmelden <name>`** erneuert eine abgelaufene Anmeldung –
+auf Deutsch, mit Browser, und sieht danach nach, ob der Zugang wirklich
+antwortet. Mit einem unbrauchbaren Token meldete der erste Entwurf noch »Neu
+angemeldet«.
+
+**`wolkenernte zugang loeschen <name>`** und **Cloudspeicher → Zugänge
+verwalten**. Zugänge ließen sich bisher gar nicht entfernen, weder im Fenster
+noch im Terminal. Beide Wege verlangen den Namen zum Abtippen: Ein »ja« ist zu
+schnell geklickt, und ein versehentlich entfernter OAuth-Zugang bedeutet den
+ganzen Browserweg noch einmal. In der Wolke wird dabei nichts gelöscht.
+
+**Der Takeout-Dialog sagt, ab wann der nächste Export greifen muss.** Beim
+Anfordern wird man nach einem Zeitraum gefragt; bis wann das Archiv reicht,
+stand bisher nirgends. Daneben eine Spalte »Zuletzt eingelesen«. Vermerkt wird
+**erst nach dem Nachweis** – ein Eintrag, hinter dem kein vollständiger Lauf
+steht, sagt beim nächsten Mal, man könne das Paket überspringen.
+
+Erkannt wird ein Takeout am **Pfad innerhalb des Archivs**, nicht am
+Dateinamen. Der erste Anlauf prüfte auf »takeout-« und wäre gescheitert: Google
+nannte einen Export schlicht `Photos-1.zip`. Innen heißt der oberste Ordner
+immer `Takeout`.
+
+### Geändert
+
+- Der Zugangsdialog im Terminal spricht Deutsch. Die Hilfetexte der Fragen, die
+  wirklich vorkommen, sind ersetzt – an einem laufenden rclone beobachtet, nicht
+  aus der Doku abgeschrieben; was nicht in der Liste steht, bleibt englisch
+  stehen. Ja-Nein-Fragen zeigen `[J/n]` statt `config_is_local [True]:` und
+  nehmen `j`/`ja`/`y`/`yes` ebenso wie `n`/`nein`/`no`.
+- Ein leerer Ordnerbaum sagt bei Google Drive, warum er leer ist: Google Fotos
+  liegt seit 2019 nicht in Drive. Das stand in `docs/anbieter.md`, also dort, wo
+  in diesem Augenblick niemand nachsieht.
+- »Archiv durchsehen« heißt jetzt »Archiv wird geprüft – habe noch etwas
+  Geduld«. Der Balken kriecht minutenlang über 15.191 Dateien; vorher sagte
+  nichts, warum.
+- Das AUR-Paket enthält die AppStream-Datei. Der lokale Arch-Bauer und das
+  `.deb` hatten sie, das AUR-Paket nicht – wer von dort installierte, bekam das
+  Programm **nicht** in der Software-Verwaltung, zwei Fassungen nachdem 0.5.1
+  genau dafür angetreten war. `tests/test_verpacken.py` hält jetzt fest, dass
+  jedes der drei Rezepte jede Pflichtdatei nennt.
 
 ## 0.5.2 – 2026-12-02
 
