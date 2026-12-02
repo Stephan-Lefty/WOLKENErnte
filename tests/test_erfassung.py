@@ -26,6 +26,12 @@ from wolkenernte.einrichten import einrichten
 from wolkenernte.erfassung import albumname, archiv_lesen, erfassen, quellenname
 from wolkenernte.rclone import Dienst, fassung, finden
 
+try:
+    import PIL  # noqa: F401
+    _HAT_PILLOW = True
+except ImportError:
+    _HAT_PILLOW = False
+
 _PROGRAMM = finden()
 _FASSUNG = fassung(_PROGRAMM) if _PROGRAMM else None
 ECHTES_RCLONE = _FASSUNG is not None and _FASSUNG.genuegt
@@ -350,3 +356,126 @@ class EineCloudAlsQuelle(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OhneJsonFragtErfassenDasBild(unittest.TestCase):
+    """Eine ZIP ohne Takeout-Struktur ließ das Datum verschwinden.
+
+    **Am 02.12.2026 am eigenen Bestand erlebt.** Eine selbst gepackte
+    ZIP – flache Pfade, kein ``Takeout/``-Ordner, keine JSON-Dateien –
+    brachte 338 Bilder ins Archiv. ``ernten`` sortierte sie richtig
+    nach ``2026-09``, ``2026-10`` und ``2026-11`` ein, denn es liest
+    das EXIF. ``erfassen`` las nur die JSONs und schrieb deshalb
+    **kein** Datum in die Datenbank.
+
+    Das Ergebnis war besonders tückisch: Die Dateien lagen im richtigen
+    Jahresordner und fehlten zugleich in jedem Zeitfilter. Die Zahl der
+    undatierten Bilder stieg von 1.799 auf 2.137, also genau um 338 –
+    daran war es zu sehen.
+    """
+
+    def setUp(self) -> None:
+        self.ordner = Path(tempfile.mkdtemp(prefix="we-exif-"))
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.ordner, ignore_errors=True)
+
+    def _bild_mit_exif(self, pfad: Path, wann: str) -> None:
+        """Ein JPEG, dessen EXIF einen Aufnahmezeitpunkt trägt."""
+        from PIL import Image
+
+        bild = Image.new("RGB", (64, 48), (120, 90, 60))
+        exif = bild.getexif()
+        exif[306] = wann                      # DateTime
+        exif.get_ifd(0x8769)[36867] = wann    # DateTimeOriginal
+        pfad.parent.mkdir(parents=True, exist_ok=True)
+        bild.save(pfad, "JPEG", exif=exif)
+
+    @unittest.skipUnless(_HAT_PILLOW, "ohne Pillow")
+    def test_das_datum_kommt_aus_dem_exif(self) -> None:
+        from wolkenernte.bestand import Bestand
+        from wolkenernte.erfassung import erfassen
+
+        quelle = self.ordner / "eigene-zip"
+        self._bild_mit_exif(quelle / "IMG_20260925_070736931.jpg",
+                            "2026:09:25 07:07:37")
+        archiv = self.ordner / "archiv"
+        archiv.mkdir()
+        shutil.copy2(quelle / "IMG_20260925_070736931.jpg",
+                     archiv / "IMG_20260925_070736931.jpg")
+
+        erfassen(archiv, [quelle])
+
+        bestand = Bestand(archiv)
+        self.addCleanup(bestand.db.close)
+        zeile = bestand.db.execute(
+            "SELECT aufgenommen FROM bild WHERE aufgenommen IS NOT NULL"
+        ).fetchone()
+        self.assertIsNotNone(
+            zeile, "kein einziges Bild mit Datum – genau der Fehler vom "
+                   "02.12.2026: richtig einsortiert, aber ohne Datum in "
+                   "der Datenbank")
+        self.assertTrue(zeile[0].startswith("2026-09-25"), zeile[0])
+
+    @unittest.skipUnless(_HAT_PILLOW, "ohne Pillow")
+    def test_ein_vorhandenes_datum_wird_nicht_angetastet(self) -> None:
+        """Das EXIF ist die Rückfallebene, nicht die bessere Quelle.
+
+        Googles JSON kennt den Zeitpunkt der Aufnahme auch dann, wenn
+        das Bild unterwegs sein EXIF verloren hat – etwa nach einer
+        Bearbeitung.
+        """
+        from datetime import datetime, timezone
+
+        from wolkenernte.bestand import Bestand
+        from wolkenernte.erfassung import erfassen
+
+        quelle = self.ordner / "eigene-zip"
+        datei = quelle / "IMG_20260925_070736931.jpg"
+        self._bild_mit_exif(datei, "2026:09:25 07:07:37")
+        archiv = self.ordner / "archiv"
+        archiv.mkdir()
+        shutil.copy2(datei, archiv / datei.name)
+
+        bestand = Bestand(archiv)
+        bestand.bild_merken(
+            datei.stat().st_size, 1234,
+            aufgenommen=datetime(2020, 1, 1, 12, tzinfo=timezone.utc))
+        bestand.sichern()
+        bestand.db.close()
+
+        erfassen(archiv, [quelle])
+
+        bestand = Bestand(archiv)
+        self.addCleanup(bestand.db.close)
+        zeiten = [z for z, in bestand.db.execute(
+            "SELECT aufgenommen FROM bild WHERE aufgenommen IS NOT NULL")]
+        self.assertTrue(any(z.startswith("2020-01-01") for z in zeiten),
+                        f"das ältere Datum wurde überschrieben: {zeiten}")
+
+    def test_videos_werden_nicht_durchgelesen(self) -> None:
+        """Ein Video hat kein EXIF; es dafür zu lesen kostet nur Zeit.
+
+        Bei 8 MB je Datei ist das kein theoretischer Einwand.
+        """
+        from wolkenernte.erfassung import _zeit_aus_dem_bild
+
+        class Attrappe:
+            gelesen: list[str] = []
+
+            def lesen(self, pfad):
+                self.gelesen.append(pfad)
+                return b""
+
+        quelle = Attrappe()
+        self.assertIsNone(_zeit_aus_dem_bild(quelle, "VID_20261004.mp4"))
+        self.assertEqual(quelle.gelesen, [])
+
+    def test_eine_unlesbare_datei_stoppt_nichts(self) -> None:
+        from wolkenernte.erfassung import _zeit_aus_dem_bild
+
+        class Kaputt:
+            def lesen(self, pfad):
+                raise OSError("geht nicht")
+
+        self.assertIsNone(_zeit_aus_dem_bild(Kaputt(), "a.jpg"))

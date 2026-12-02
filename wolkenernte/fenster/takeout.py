@@ -394,7 +394,7 @@ class TakeoutArbeit(QObject):
 
     def laufen(self) -> None:
         from ..erfassung import erfassen
-        from ..ernten import ernten
+        from ..ernten import ernten_mit_bilanz
         from ..nachweis import archiv_kennungen, nachweis_fuehren
         from ..verschlagworten import verschlagworten
 
@@ -405,7 +405,7 @@ class TakeoutArbeit(QObject):
             erstes = self.teile[0]
 
             self.schritt.emit("Bilder holen", 0, 0)
-            bilanz = ernten(self.archiv, [erstes])
+            bilanz = ernten_mit_bilanz(self.archiv, [erstes])
             if self.abbrechen:
                 self.misslungen.emit("Abgebrochen – nichts gelöscht.")
                 return

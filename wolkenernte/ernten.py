@@ -20,6 +20,7 @@ from __future__ import annotations
 import sys
 import time
 from datetime import datetime, timezone
+from dataclasses import dataclass
 from pathlib import Path
 
 from .archiv import uebernehmen
@@ -126,7 +127,39 @@ def angaben_ermitteln(quelle, zuordnung: Zuordnung) -> Angaben:
     return angaben
 
 
-def ernten(ziel: Path, quellen: list[str | Path]) -> int:
+@dataclass(frozen=True)
+class Ernteergebnis:
+    """Was ein Erntelauf zusammengenommen gebracht hat.
+
+    **Weil ``ernten`` einen Rückgabewert für die Kommandozeile liefert
+    und keine Zahl.** Der ist ``0`` für »gelaufen« – und genau diese
+    Null stand bis zum 02.12.2026 im Fenster unter »Geholt:«, auch bei
+    einem Lauf, der 338 Bilder geholt hatte. Die Zeile hat nie eine
+    echte Zahl gezeigt.
+    """
+
+    uebernommen: int = 0
+    doppelt: int = 0
+    bytes_geschrieben: int = 0
+
+    def __str__(self) -> str:
+        teile = [f"{self.uebernommen} Bilder übernommen"]
+        if self.doppelt:
+            teile.append(f"{self.doppelt} Doppelgänger übergangen")
+        teile.append(f"{self.bytes_geschrieben / 1e9:.2f} GB")
+        return ", ".join(teile)
+
+
+def ernten_mit_bilanz(ziel: Path,
+                      quellen: list[str | Path]) -> Ernteergebnis:
+    """Wie :func:`ernten`, gibt aber die Zahlen zurück statt eines Codes."""
+    ergebnis: list[Ernteergebnis] = []
+    ernten(ziel, quellen, _ergebnis=ergebnis)
+    return ergebnis[0] if ergebnis else Ernteergebnis()
+
+
+def ernten(ziel: Path, quellen: list[str | Path], *,
+           _ergebnis: list | None = None) -> int:
     gesehen: set[tuple[int, int]] = set()
     gesamt_uebernommen = gesamt_doppelt = gesamt_bytes = 0
     t_start = time.time()
@@ -145,13 +178,15 @@ def ernten(ziel: Path, quellen: list[str | Path]) -> int:
             return 1
 
     try:
-        return _ernten(ziel, quellen, dienst, gesehen, t_start)
+        return _ernten(ziel, quellen, dienst, gesehen, t_start,
+                       _ergebnis)
     finally:
         if dienst is not None:
             dienst.beenden()
 
 
-def _ernten(ziel: Path, quellen, dienst, gesehen, t_start) -> int:
+def _ernten(ziel: Path, quellen, dienst, gesehen, t_start,
+            sammeln: list | None = None) -> int:
     gesamt_uebernommen = gesamt_doppelt = gesamt_bytes = 0
 
     # Für den Abgleich zwischen den Quellen: alle Größen, die irgendwo
@@ -242,4 +277,7 @@ def _ernten(ziel: Path, quellen, dienst, gesehen, t_start) -> int:
           f"{gesamt_doppelt} Doppelgänger übergangen")
     print(f"  {gesamt_bytes/1e9:.2f} GB in {(time.time()-t_start)/60:.1f} Minuten")
     print(f"  Ziel: {ziel}")
+    if sammeln is not None:
+        sammeln.append(Ernteergebnis(gesamt_uebernommen, gesamt_doppelt,
+                                     gesamt_bytes))
     return 0

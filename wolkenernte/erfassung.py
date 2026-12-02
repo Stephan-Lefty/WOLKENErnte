@@ -18,6 +18,7 @@ import sys
 import time
 import zlib
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from .archiv import OHNE_DATUM
@@ -25,7 +26,7 @@ from .archiv import medien as archiv_medien
 from .bestand import Bestand
 from .ernten import ist_wolke, quelle_oeffnen
 from .lokal import MEDIEN, jahr_aus_ordner
-from .metadaten import MetadatenFehler, aus_json
+from .metadaten import Angaben, MetadatenFehler, aus_json
 from .zuordnung import zuordnen
 
 #: Ordner, die kein Album sind – Googles eigene Fächer und unser eigenes.
@@ -119,6 +120,27 @@ def quellenname(angabe: str | Path) -> str:
     Eintrag das Einzige, was davon übrig ist.
     """
     return str(angabe) if ist_wolke(str(angabe)) else Path(angabe).name
+
+
+def _zeit_aus_dem_bild(quelle, pfad: str):
+    """Den Aufnahmezeitpunkt aus dem EXIF der Datei selbst.
+
+    Gibt ``None`` zurück, sobald irgendetwas nicht geht – eine Quelle,
+    die sich nicht lesen lässt, darf den Lauf nicht stoppen, und ein
+    Bild ohne EXIF ist der Normalfall bei Bildschirmfotos und Videos.
+    """
+    from .lokal import exif_datum
+
+    name = pfad.rsplit("/", 1)[-1].lower()
+    # Nur wo überhaupt EXIF stehen kann. Ein Video durchzulesen, um
+    # dann nichts zu finden, kostet bei 8 MB je Datei spürbar Zeit.
+    if not name.endswith((".jpg", ".jpeg", ".tif", ".tiff", ".heic",
+                          ".heif", ".png", ".webp")):
+        return None
+    try:
+        return exif_datum(quelle.lesen(pfad))
+    except (OSError, KeyError, ValueError):
+        return None
 
 
 def erfassen(archiv: Path, quellen: list[str | Path], dienst=None, *,
@@ -229,6 +251,27 @@ def _erfassen(archiv: Path, quellen: list[str | Path], dienst,
                                            sicher=z.sicher)
                     except (MetadatenFehler, OSError):
                         angaben = None
+
+                # **Ohne JSON das Bild selbst fragen.**
+                # Am 02.12.2026 am eigenen Bestand erlebt: Eine
+                # selbst gepackte ZIP ohne Takeout-Struktur brachte 338
+                # Bilder ins Archiv - richtig einsortiert nach
+                # 2026-09, 2026-10, 2026-11, denn `ernten` liest das
+                # EXIF -, aber **ohne Datum in der Datenbank**, denn
+                # `erfassen` las nur die JSONs. Die Dateien standen
+                # danach im richtigen Ordner und fehlten zugleich in
+                # jedem Zeitfilter.
+                #
+                # Nur das EXIF, nicht die Dateizeit: Die kann von einem
+                # Kopiervorgang stammen und wäre dann eine Erfindung.
+                # Ein vorhandenes Datum wird dabei nicht angetastet -
+                # `bild_merken` setzt per COALESCE nur, was leer ist.
+                if angaben is None or angaben.aufgenommen is None:
+                    aus_bild = _zeit_aus_dem_bild(quelle, z.medium)
+                    if aus_bild is not None:
+                        angaben = (replace(angaben, aufgenommen=aus_bild)
+                                   if angaben is not None
+                                   else Angaben(aufgenommen=aus_bild))
 
                 bild_id = bestand.bild_merken(
                     *kennung,
