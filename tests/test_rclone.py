@@ -231,10 +231,23 @@ class EineAbgelaufeneAnmeldung(unittest.TestCase):
         dienst.konfiguration = konfiguration
         return dienst
 
-    def test_der_befehl_nennt_unser_konfigurat(self) -> None:
+    def test_der_rat_ist_unser_eigener_befehl(self) -> None:
+        """Nicht der rohe rclone-Aufruf.
+
+        Der müsste mit ``--config`` und einem langen Pfad getippt
+        werden, fragt englisch und sagt am Ende nicht, ob es geklappt
+        hat. ``wolkenernte zugang anmelden`` tut alles drei.
+        """
         konfig = Path("/heim/jemand/.config/wolkenernte/rclone.conf")
         text = self._dienst(konfig)._verstaendlich("operations/list", self.ECHT)
-        self.assertIn(f"rclone --config {konfig} config reconnect drive:", text)
+        self.assertIn("wolkenernte zugang anmelden drive", text)
+
+    def test_warum_der_rclone_befehl_nicht_taugt_steht_dabei(self) -> None:
+        """Sonst tippt man den aus der Zeile darüber doch ab."""
+        konfig = Path("/heim/jemand/.config/wolkenernte/rclone.conf")
+        text = self._dienst(konfig)._verstaendlich("operations/list", self.ECHT)
+        self.assertIn(str(konfig), text)
+        self.assertIn("rclones eigene Zugangsdaten", text)
 
     def test_der_urtext_bleibt_stehen(self) -> None:
         """Wer ihn sucht, findet rclones eigene Doku."""

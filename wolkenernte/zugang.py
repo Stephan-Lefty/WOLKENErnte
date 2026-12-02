@@ -66,18 +66,59 @@ def kennwort_vom_terminal() -> str | None:
     return _gemerktes_kennwort
 
 
+# Was »true« und »false« im Terminal heißen sollen. rclone erwartet die
+# englischen Werte zurück; sie dem Anwender hinzuhalten ist etwas
+# anderes, als sie zu verlangen.
+JA = ("j", "ja", "y", "yes", "true", "1")
+NEIN = ("n", "nein", "no", "false", "0")
+
+
+def _ja_nein(frage: Frage) -> str | None:
+    """Eine Ja-Nein-Frage stellen und »true«/«false« zurückgeben.
+
+    **Die Vorgabe steht groß.** `[J/n]` sagt ohne weiteres Wort, was
+    die Eingabetaste tut – eine Zeile `config_is_local [True]:` sagt es
+    nicht, und sie verrät obendrein einen Namen, der niemanden angeht.
+    """
+    vorgabe_ja = str(frage.vorgabe).lower() in ("true", "1", "ja")
+    muster = "[J/n]" if vorgabe_ja else "[j/N]"
+    while True:
+        try:
+            eingabe = input(f"  {muster}: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return None
+        if not eingabe:
+            return "true" if vorgabe_ja else "false"
+        if eingabe in JA:
+            return "true"
+        if eingabe in NEIN:
+            return "false"
+        print("  Bitte »j« oder »n«.")
+
+
 def _antworten(frage: Frage) -> str | None:
-    """Eine Rückfrage von rclone im Terminal stellen."""
+    """Eine Rückfrage von rclone im Terminal stellen.
+
+    **Der Name der Einstellung wird nicht gezeigt.** `config_is_local`
+    ist rclones innere Bezeichnung; sie steht für nichts, was der
+    Anwender entscheiden soll, und sie sah in der Eingabezeile aus wie
+    die Frage selbst. Gezeigt wird der Hilfetext – auf Deutsch, soweit
+    wir ihn haben (siehe ``einrichten.UEBERSETZT``).
+    """
     print()
     if frage.fehler:
         print(f"  ! {frage.fehler}")
     if frage.hilfe:
-        for zeile in frage.hilfe.splitlines()[:6]:
+        for zeile in frage.hilfe.splitlines()[:8]:
             print(f"  {zeile}")
+
+    if frage.art == "bool":
+        return _ja_nein(frage)
+
     if frage.auswahl:
         print(f"  Möglich: {', '.join(frage.auswahl)}")
 
-    hinweis = f"  {frage.name}"
+    hinweis = "  Antwort"
     if frage.vorgabe:
         hinweis += f" [{frage.vorgabe}]"
     hinweis += ": "
@@ -131,6 +172,57 @@ def zeigen() -> int:
             print(f"\nAbgelegt in {pfad}")
     except RcloneFehler as fehler:
         print(fehler)
+        return 1
+    return 0
+
+
+def neu_anmelden(name: str) -> int:
+    """Die Anmeldung eines Zugangs erneuern – auf Deutsch, im Terminal.
+
+    Gebraucht, wenn ein OAuth-Token abgelaufen ist: »empty token found«.
+    rclone nennt in dieser Lage selbst einen Befehl, aber der zielt ohne
+    ``--config`` auf rclones eigenes Konfigurat und führt dort ins
+    Leere. Deshalb dieser hier.
+    """
+    from .einrichten import erneuern
+
+    pfad = konfiguration()
+    if not pfad.exists():
+        print("Es gibt noch keine Zugangsdaten.")
+        return 1
+    pfad.chmod(0o600)
+
+    print(f"Anmeldung für »{name}« erneuern.")
+    print("Der Browser öffnet sich dabei; die Eingabetaste nimmt die "
+          "Vorgabe in eckigen Klammern.")
+
+    try:
+        with Dienst.starten(
+                pfad, kennwort_holen=kennwort_vom_terminal) as dienst:
+            erneuern(dienst, name, fragen=_antworten)
+            # **Nachsehen, nicht behaupten.** Ein Durchlauf ohne
+            # Ausnahme heißt nur, dass rclone die Antworten
+            # entgegengenommen hat - nicht, dass sie taugen. Mit einem
+            # unbrauchbaren Token meldete diese Stelle »Neu
+            # angemeldet«, und der Fehler kam erst beim nächsten
+            # Durchsehen wieder, wo ihn niemand mehr damit verband.
+            try:
+                dienst.auflisten(f"{name}:", nur_dateien=False)
+            except RcloneFehler as fehler:
+                print(f"\nDie Anmeldung wurde gespeichert, aber »{name}« "
+                      f"antwortet noch nicht:\n"
+                      f"  {fehler.roh}\n\n"
+                      f"Dieselbe Anmeldung noch einmal versuchen, oder "
+                      f"den Zugang mit »rclone --config {pfad} config "
+                      f"delete {name}« wegwerfen und neu anlegen.")
+                return 1
+            print(f"\nNeu angemeldet: {name} – und nachgesehen, "
+                  f"der Zugang antwortet.")
+    except Abbruch:
+        print("\nAbgebrochen – die bisherige Anmeldung bleibt stehen.")
+        return 1
+    except RcloneFehler as fehler:
+        print(f"\n{fehler}")
         return 1
     return 0
 

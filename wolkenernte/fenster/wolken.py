@@ -300,6 +300,14 @@ class WolkeDurchsehen(QDialog):
                      if not e.get("IsDir") and _ist_medium(e.get("Name") or ""))
         knoten.setText(1, str(bilder) if bilder else "")
 
+        # **Ein leerer Baum ist mehrdeutig, und das ist das Problem.**
+        # Nicht gefunden? Nicht angemeldet? Falscher Zugang? Beim
+        # Google-Drive-Zugang gibt es darauf eine bestimmte Antwort, die
+        # nirgends im Fenster stand - sie lag in docs/anbieter.md, also
+        # dort, wo in diesem Augenblick niemand nachsieht.
+        if not eintraege and knoten is self.baum.topLevelItem(0):
+            self.meldung.setText(self._warum_leer(wo))
+
         for eintrag in sorted(eintraege, key=lambda e: (e.get("Name") or "").lower()):
             if not eintrag.get("IsDir"):
                 continue
@@ -312,6 +320,28 @@ class WolkeDurchsehen(QDialog):
             # das erkennbar nichts enthält.
             kind.setChildIndicatorPolicy(
                 QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
+
+    def _warum_leer(self, wo: str) -> str:
+        """Warum hier nichts steht – soweit es sich sagen lässt.
+
+        Bei Google Drive lässt es sich: Was in **Google Fotos** liegt,
+        ist seit 2019 in Drive nicht mehr sichtbar. Googles Fotos-
+        Schnittstelle wurde am 31.03.2025 ersatzlos gestrichen; der
+        einzige Weg führt über Takeout, und den hat WOLKENErnte
+        eingebaut. Ohne diesen Satz sucht jemand den Fehler bei sich.
+        """
+        if self.dienst.art(self.zugang) == "drive":
+            return (
+                f"{wo} enthält keine Ordner und keine Bilder.\n\n"
+                f"Falls Sie hier Ihre Google-Fotos suchen: Die liegen "
+                f"nicht in Google Drive. Google hat die beiden 2019 "
+                f"getrennt, und die Fotos-Schnittstelle ist seit dem "
+                f"31.03.2025 ganz abgeschaltet. Der Weg dorthin heißt "
+                f"»Cloudspeicher → Google-Takeout einlesen«; unter "
+                f"»Hilfe → Google-Bilder holen« steht, wie Sie das "
+                f"Archiv bei Google anfordern."
+            )
+        return f"{wo} enthält keine Ordner und keine Bilder."
 
     def _auswahl_geaendert(self, jetzt, _vorher=None) -> None:
         if jetzt is None:

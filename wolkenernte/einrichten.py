@@ -27,6 +27,54 @@ from dataclasses import dataclass, field
 from .rclone import Dienst, RcloneFehler
 
 
+# Was rclone fragt, auf Deutsch.
+#
+# **Nur, was wirklich vorkommt.** Jeder Eintrag hier ist an einem
+# laufenden rclone beobachtet worden, nicht aus der Doku abgeschrieben:
+# Die Schlüssel sind die Namen, die `config/create` und `config/update`
+# im Feld `Option.Name` zurückgeben. Was nicht in der Liste steht,
+# bleibt englisch stehen - ein halb übersetzter Dialog ist schlimmer als
+# ein englischer, weil dann niemand mehr weiß, wessen Worte er liest.
+#
+# Zahlen und Adressen bleiben drin: Sie sind das, was jemand in eine
+# Suchmaschine tippt, wenn er nicht weiterkommt.
+UEBERSETZT: dict[str, str] = {
+    "config_shared_client_id":
+        "Google stellt die gemeinsame Kennung, mit der rclone sich bei "
+        "Google Drive anmeldet, im Laufe des Jahres 2026 ab. Danach "
+        "braucht es eine eigene:\n"
+        "https://rclone.org/drive/#making-your-own-client-id\n\n"
+        "Vorerst die gemeinsame Kennung weiterbenutzen?",
+    "config_is_local":
+        "Soll der Browser auf diesem Rechner geöffnet werden, um die "
+        "Anmeldung durchzuführen?\n"
+        "  Ja  – dieser Rechner hat einen Browser (der Normalfall)\n"
+        "  Nein – rclone läuft auf einem Rechner ohne Bildschirm; die "
+        "Anmeldung geschieht dann auf einem zweiten Gerät",
+    "config_token":
+        "Fügen Sie hier die Zeichenkette ein, die »rclone authorize« auf "
+        "dem Gerät mit Browser ausgegeben hat.\n"
+        "Anleitung: https://rclone.org/remote_setup/",
+    "config_change_team_drive":
+        "Soll dieser Zugang auf ein gemeinsames Laufwerk (Shared Drive, "
+        "früher Team Drive) zeigen statt auf »Meine Ablage«?",
+    "config_change_config":
+        "Die Einstellungen ändern?",
+    "config_refresh_token":
+        "Es liegt bereits ein Token vor. Jetzt ein neues holen?",
+}
+
+
+def eingedeutscht(name: str, englisch: str) -> str:
+    """Den deutschen Text zu einer rclone-Frage, sonst den englischen.
+
+    Getrennt von :class:`Frage`, damit es sich einzeln prüfen lässt –
+    und damit sichtbar bleibt, dass hier **ersetzt** und nicht
+    automatisch übersetzt wird.
+    """
+    return UEBERSETZT.get(name) or englisch
+
+
 @dataclass(frozen=True)
 class Frage:
     """Was rclone vom Anwender wissen will."""
@@ -53,7 +101,8 @@ class Frage:
         beispiele = option.get("Examples") or []
         return cls(
             name=option.get("Name", ""),
-            hilfe=(option.get("Help") or "").strip(),
+            hilfe=eingedeutscht(option.get("Name", ""),
+                                (option.get("Help") or "").strip()),
             vorgabe=str(option.get("Default") or ""),
             art=option.get("Type", "string"),
             pflicht=bool(option.get("Required")),
@@ -115,6 +164,7 @@ def einrichten(
     angaben: dict[str, str] | None = None,
     fragen: Callable[[Frage], str | None] | None = None,
     hoechstens: int = 60,
+    endpunkt: str = "config/create",
 ) -> None:
     """Einen Zugang anlegen und dabei alle Rückfragen beantworten.
 
@@ -135,7 +185,7 @@ def einrichten(
     opt: dict = {"nonInteractive": True, "obscure": True}
 
     for _ in range(hoechstens):
-        antwort = dienst.rufen("config/create", {
+        antwort = dienst.rufen(endpunkt, {
             # **Die Angaben müssen bei jedem Durchgang vollständig
             # mitgeschickt werden**, nicht nur beim ersten. So steht es
             # in rclones Dokumentation zu --continue, und es ist die
@@ -176,6 +226,29 @@ def einrichten(
         f"Die Einrichtung von {name} kam nach {hoechstens} Schritten "
         "zu keinem Ende."
     )
+
+
+def erneuern(dienst: Dienst, name: str, *,
+             fragen: Callable[[Frage], str | None] | None = None) -> None:
+    """Die Anmeldung eines bestehenden Zugangs erneuern.
+
+    **Dasselbe Gespräch wie beim Anlegen, nur über ``config/update``.**
+    rclones eigener Befehl dafür heißt ``config reconnect``; über die
+    Schnittstelle gibt es ihn nicht, wohl aber dieselbe Zustandsmaschine
+    – an einem Google-Drive-Zugang ohne Token nachgesehen, sie beginnt
+    bei ``client_id_warning`` und führt über ``*oauth-authorize`` zum
+    Token.
+
+    Die Art wird aus dem Konfigurat gelesen, nicht erfragt: Ein
+    Erneuern, bei dem man die Art falsch angeben kann, würde einen
+    funktionierenden Zugang überschreiben.
+    """
+    art = dienst.art(name)
+    if not art:
+        raise RcloneFehler(
+            f"»{name}« steht nicht in den Zugangsdaten. "
+            f"Vorhanden: {', '.join(dienst.remotes()) or 'keine'}")
+    einrichten(dienst, name, art, fragen=fragen, endpunkt="config/update")
 
 
 def nextcloud_adresse(eingabe: str, benutzer: str) -> str:

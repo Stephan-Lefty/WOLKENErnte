@@ -144,6 +144,10 @@ def main(argv: list[str] | None = None) -> int:
     q = zugaenge.add_parser("neu", help="Zugang beliebiger Art, mit Rückfragen")
     q.add_argument("art", help="dropbox, onedrive, pcloud, protondrive, …")
     q.add_argument("name")
+    q = zugaenge.add_parser(
+        "anmelden",
+        help="die Anmeldung eines Zugangs erneuern (abgelaufenes Token)")
+    q.add_argument("name", help="der Zugang, etwa drive")
 
     p = unter.add_parser("ernten", help="Bilder aus Quellen ins Archiv holen")
     p.add_argument("archiv", type=Path)
@@ -254,11 +258,13 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     if werte.befehl == "zugang":
-        from .zugang import anlegen, nextcloud_anlegen, zeigen
+        from .zugang import anlegen, neu_anmelden, nextcloud_anlegen, zeigen
         if werte.zugangsbefehl == "nextcloud":
             return nextcloud_anlegen(werte.name, werte.adresse, werte.benutzer)
         if werte.zugangsbefehl == "neu":
             return anlegen(werte.art, werte.name)
+        if werte.zugangsbefehl == "anmelden":
+            return neu_anmelden(werte.name)
         return zeigen()
 
     archiv = werte.archiv.expanduser() if werte.archiv else None

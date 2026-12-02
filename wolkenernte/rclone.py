@@ -85,7 +85,17 @@ ABGELAUFEN = re.compile(
 
 
 class RcloneFehler(Exception):
-    """rclone fehlt, ist zu alt, oder der Dienst antwortet nicht."""
+    """Ein Fehlschlag von rclone.
+
+    ``roh`` trägt den unveränderten Text ohne unsere angehängten
+    Ratschläge. Gebraucht dort, wo ein Ratschlag im Kreis führte: Die
+    Meldung zu einem abgelaufenen Token empfiehlt »wolkenernte zugang
+    anmelden« – wer gerade genau das ausführt, soll das nicht lesen.
+    """
+
+    def __init__(self, text: str, roh: str | None = None) -> None:
+        super().__init__(text)
+        self.roh = roh if roh is not None else text
 
 
 def ist_verschluesselt(konfiguration: Path) -> bool:
@@ -354,8 +364,9 @@ class Dienst:
                 grund = json.loads(roh).get("error", "")
             except (json.JSONDecodeError, ValueError):
                 grund = roh.decode(errors="replace")[:200]
-            raise RcloneFehler(self._verstaendlich(
-                weg, grund or str(fehler.reason)))
+            roh = f"{weg}: {grund or fehler.reason}"
+            raise RcloneFehler(
+                self._verstaendlich(weg, grund or str(fehler.reason)), roh)
         except (urllib.error.URLError, TimeoutError, OSError) as fehler:
             raise RcloneFehler(f"{weg}: {fehler}")
 
@@ -376,11 +387,14 @@ class Dienst:
             f"{weg}: {grund}\n\n"
             f"Die Anmeldung bei »{zugang}« ist abgelaufen – das passiert "
             f"bei Google und Microsoft von Zeit zu Zeit. Eine neue holt "
-            f"dieser Befehl im Terminal; er öffnet den Browser:\n\n"
-            f"    rclone --config {self.konfiguration} config reconnect "
-            f"{zugang}:\n\n"
-            f"Das »--config« gehört dazu: Ohne es nähme rclone sein "
-            f"eigenes Konfigurat und fände »{zugang}« dort gar nicht."
+            f"dieser Befehl im Terminal; er fragt auf Deutsch und öffnet "
+            f"den Browser:\n\n"
+            f"    wolkenernte zugang anmelden {zugang}\n\n"
+            f"Der Hinweis von rclone weiter oben nennt stattdessen "
+            f"»rclone config reconnect«. Genau so getippt griffe der auf "
+            f"rclones eigene Zugangsdaten zu, nicht auf die von "
+            f"WOLKENErnte unter {self.konfiguration} – dort gibt es "
+            f"»{zugang}« gar nicht."
         )
 
     # -- Was WOLKENErnte davon braucht -------------------------------------
