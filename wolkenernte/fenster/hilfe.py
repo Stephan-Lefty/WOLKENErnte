@@ -161,7 +161,9 @@ kann sie lesen. Verschlüsseln lässt sie sich mit rclone selbst:</p>
 <p><code>rclone --config ~/.config/wolkenernte/rclone.conf config encryption
 set</code></p>
 <p>Danach fragt WOLKENErnte beim ersten Zugriff auf eine Wolke einmal nach dem
-Kennwort. Wer nur seine Bilder durchsieht, wird nie gefragt. <b>Das schützt die
+Kennwort. Wer nur seine Bilder durchsieht, wird nie gefragt. Gefragt wird über
+den Eintrag <b>»Zugangsdaten entsperren …«</b>, der dann in »Bilder holen aus«
+und »In der Cloud aufräumen« steht; erst danach erscheinen dort die Zugänge. <b>Das schützt die
 ruhende Platte</b> – ein gestohlenes Notebook, eine ausgemusterte Festplatte –,
 nicht aber vor jemandem, der an Ihrem angemeldeten Rechner sitzt: Der kann
 rclone ohnehin selbst aufrufen.</p>

@@ -238,7 +238,14 @@ rclone --config ~/.config/wolkenernte/rclone.conf config encryption set
 
 After that WOLKENErnte asks for the password the first time a cloud is used,
 once per run. Browsing your pictures never asks: the rclone daemon only starts
-when a cloud is actually needed. The password is handed over through the
+when a cloud is actually needed.
+
+Until then the submenus "Fetch pictures from" and "Tidy up in the cloud" stay
+empty, holding a single entry **"Unlock credentials …"**. It asks for the
+password; after that the accounts appear in the menu. The detour is deliberate:
+a dialog opening in the middle of a menu popup crashed Qt up to 0.5.1.
+
+The password is handed over through the
 process environment, not the command line – on Linux anyone can read that in
 `/proc`. Undo it with `config encryption remove`.
 

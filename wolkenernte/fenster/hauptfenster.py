@@ -467,6 +467,30 @@ class Hauptfenster(QMainWindow):
 
         self._hilfeseite_zeigen(ueber)
 
+    def _muss_entsperrt_werden(self) -> bool:
+        """Ob ein Kennwort nötig wäre, das noch niemand eingegeben hat."""
+        from ..rclone import ist_verschluesselt
+        from ..zugang import konfiguration
+
+        if getattr(self, "_rclone", None) is not None:
+            return False
+        if getattr(self, "_konfigkennwort", None):
+            return False
+        return ist_verschluesselt(konfiguration())
+
+    def _entsperren(self) -> None:
+        """Den Dienst starten – **außerhalb** eines offenen Menüs.
+
+        Wird aus einem Menüeintrag heraus gerufen; bis dahin ist das
+        Menü geschlossen, und ein Dialog ist gefahrlos.
+        """
+        if self._dienst() is None:
+            return
+        QMessageBox.information(
+            self, "WOLKENErnte",
+            "Entsperrt. Die Zugänge stehen jetzt unter »Bilder holen "
+            "aus« und »In der Cloud aufräumen«.")
+
     def _dienst(self):
         """Den rclone-Dienst starten, wenn er gebraucht wird.
 
@@ -488,8 +512,13 @@ class Hauptfenster(QMainWindow):
             self._rclone = Dienst.starten(
                 pfad, kennwort_holen=self._kennwort_erfragen)
         except RcloneFehler as fehler:
+            # Ein Kennwort, das nicht getragen hat, wird vergessen –
+            # sonst fragt das Programm nie wieder und scheitert immer
+            # gleich.
+            self._versuchtes_kennwort = None
             QMessageBox.warning(self, "WOLKENErnte", str(fehler))
             return None
+        self._konfigkennwort = getattr(self, "_versuchtes_kennwort", None)
         return self._rclone
 
     def _kennwort_erfragen(self) -> str | None:
@@ -515,7 +544,11 @@ class Hauptfenster(QMainWindow):
             QLineEdit.EchoMode.Password)
         if not gedrueckt or not eingabe:
             return None
-        self._konfigkennwort = eingabe
+        # **Noch nicht merken.** Ob es stimmt, weiß erst der Dienst.
+        # Ein falsch gemerktes Kennwort würde bei jedem weiteren
+        # Versuch wortlos wiederverwendet – man käme bis zum Neustart
+        # des Programms nicht mehr hinein, ohne zu verstehen, warum.
+        self._versuchtes_kennwort = eingabe
         return eingabe
 
     def _zugang_anlegen(self) -> None:
@@ -534,10 +567,34 @@ class Hauptfenster(QMainWindow):
         self._durchsehen(name)
 
     def _zugaenge_auffrischen(self) -> None:
+        """Die Zugänge in die beiden Untermenüs schreiben.
+
+        **Hier darf kein Dialog aufgehen.** Diese Methode hängt an
+        ``aboutToShow`` eines Untermenüs; sie leert das Menü und baut es
+        neu. Öffnet man dabei etwas Modales – und der Kennwortdialog
+        eines verschlüsselten Konfigurats tut genau das –, läuft eine
+        verschachtelte Ereignisschleife an, während Qts Aufklapp-
+        Zeitgeber noch auf das soeben geleerte Menü zeigt. Das endet in
+        ``QMenu::internalDelayedPopup`` mit einem Segmentierungsfehler;
+        am 02.12.2026 fünfmal hintereinander erlebt, mit Kerndatei.
+
+        Es fiel erst Monate nach dem Verschlüsseln auf, weil es nur den
+        **ersten** Cloudzugriff nach dem Programmstart trifft: Danach
+        läuft der Dienst, und es wird nicht mehr gefragt.
+        """
         from ..anbieter import NACH_KENNUNG, darf_loeschen
 
         self.holen_menue.clear()
         self.aufraeum_menue.clear()
+
+        if self._muss_entsperrt_werden():
+            # Kein Dialog aus dem Menü heraus – ein Eintrag, der ihn
+            # öffnet, wenn das Menü wieder zu ist.
+            for wo in (self.holen_menue, self.aufraeum_menue):
+                eintrag = wo.addAction("Zugangsdaten entsperren …")
+                eintrag.triggered.connect(self._entsperren)
+            return
+
         dienst = self._dienst()
         if dienst is None:
             return

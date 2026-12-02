@@ -4,7 +4,47 @@
 
 Alle nennenswerten Änderungen an WOLKENErnte. Neueste zuerst.
 
-## Unveröffentlicht
+## 0.5.2 – 2026-12-02
+
+### Behoben
+
+**Das Fenster stürzte ab, nachdem das richtige Kennwort eingegeben war.** Bei
+verschlüsselter rclone-Konfiguration: Menü aufklappen, Kennwort eingeben,
+Programm weg – ohne Meldung. Fünfmal hintereinander am eigenen Rechner, mit
+Kerndatei. Bei einem *falschen* Kennwort kam ordentlich »stimmt nicht«; nur der
+richtige Weg endete im Absturz, was die Suche in die falsche Richtung schickte.
+
+Die Ursache stand nicht im Kennwortteil, sondern im Menü. Die Untermenüs
+»Bilder holen aus« und »In der Cloud aufräumen« füllen sich beim Aufklappen:
+leeren, Zugänge erfragen, neu bauen. Zum Erfragen wird der rclone-Dienst
+gestartet, und der verlangte an dieser Stelle das Kennwort – ein **modaler
+Dialog mitten im Aufklappen**. Der startet eine verschachtelte
+Ereignisschleife, und während die läuft, feuert Qts Aufklapp-Zeitgeber auf ein
+Menü, dessen Einträge gerade gelöscht wurden. Der Stapelabzug nennt die Stelle:
+`QMenu::internalDelayedPopup`.
+
+Jetzt geht aus dem Aufklappen **kein Dialog** mehr auf. Ist noch nicht
+entsperrt, steht dort ein Eintrag »Zugangsdaten entsperren …«; der fragt nach
+dem Kennwort, wenn das Menü wieder zu ist. Ein Klick mehr, dafür kein Absturz.
+
+Es traf nur den **ersten** Cloudzugriff nach dem Programmstart – danach läuft
+der Dienst und es wird nicht mehr gefragt. Deshalb blieb es seit dem
+Verschlüsseln Ende August unbemerkt: Wer vorher einmal geerntet hatte, kam
+anschließend ohne Dialog ins Menü.
+
+**Ein falsches Kennwort blieb im Speicher.** Gemerkt wurde es, *bevor* der
+Dienst es prüfen konnte. Wer sich vertippte, bekam »stimmt nicht« – und danach
+nie wieder einen Dialog, weil der Tippfehler stehen blieb. Bis zum Neustart des
+Programms kam man nicht mehr hinein, und nichts sagte, warum. Jetzt wird erst
+gemerkt, was getragen hat.
+
+Beide Fehler sind mit Gegenprobe festgenagelt: Nimmt man die Behebung heraus,
+fallen die Tests um. Beim zweiten war der erste Testanlauf grün und wertlos – er
+ersetzte die Methode, in der das Merken steckt, durch eine Attrappe.
+
+## 0.5.1 – 2026-11-05
+
+### Behoben
 
 **Das Löschen im Aufräumdialog ließ das Fenster einfrieren.** Es stand als
 schlichte Schleife im Fensterfaden: 27 Netzaufrufe hintereinander, jeder über
@@ -19,8 +59,6 @@ bringt den Faden mit zum Stehen: Ein herrenloser Faden, der weiterlöscht,
 während niemand mehr zusieht, wäre an dieser Stelle das Schlimmste.
 
 Die Prüfung davor hatte ihren Balken schon; nur das Löschen selbst hatte keinen.
-
-## 0.5.1 – 2026-11-05
 
 ### Geändert
 

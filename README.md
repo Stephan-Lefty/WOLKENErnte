@@ -247,7 +247,15 @@ rclone --config ~/.config/wolkenernte/rclone.conf config encryption set
 
 Danach fragt WOLKENErnte beim ersten Zugriff auf eine Wolke nach dem Kennwort,
 einmal je Programmlauf. Wer nur seine Bilder durchsieht, wird nie gefragt: Der
-rclone-Dienst startet ohnehin erst, wenn eine Wolke gebraucht wird. Das
+rclone-Dienst startet ohnehin erst, wenn eine Wolke gebraucht wird.
+
+Im Fenster stehen die Untermenüs »Bilder holen aus« und »In der Cloud
+aufräumen« solange noch leer – darin wartet ein Eintrag **»Zugangsdaten
+entsperren …«**. Der fragt nach dem Kennwort; danach stehen die Zugänge im
+Menü. Der Umweg ist gewollt: Ein Dialog, der mitten im Aufklappen eines Menüs
+aufgeht, brachte Qt bis 0.5.1 zum Absturz.
+
+Das
 Kennwort wird über die Prozessumgebung übergeben, nicht über die Kommandozeile
 – die kann unter Linux jeder in `/proc` lesen. Herausnehmen lässt es sich mit
 `config encryption remove`.
