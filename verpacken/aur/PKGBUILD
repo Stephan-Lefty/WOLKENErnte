@@ -12,7 +12,7 @@
 # suchen.
 
 pkgname=wolkenernte
-pkgver=0.5.1
+pkgver=0.5.2
 pkgrel=1
 pkgdesc="Bilder und Videos aus den Wolken holen und dort aufräumen"
 arch=('any')
@@ -46,7 +46,7 @@ options=(!debug)
 # kollidierte, das eine gleichnamige Marke hat.
 _archiv="WOLKENErnte-${pkgver}"
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('f67925dfc7c05059a0bce868ddb7fab4377101a363e9a8449b6533aa1c20794b')
+sha256sums=('4f38ccf8c75f4d5e85b3ce525435abaa0b779d79d64b83b2dbb9c9a3e8a3bf0a')
 
 build() {
     cd "${_archiv}"
@@ -74,6 +74,18 @@ package() {
     # Der Menüeintrag - unter "Grafik" im Anwendungsmenü.
     install -Dm644 verpacken/wolkenernte.desktop \
         "${pkgdir}/usr/share/applications/${pkgname}.desktop"
+
+    # Ohne die AppStream-Angaben kennt die Software-Verwaltung das
+    # Programm nicht - es erscheint dort weder unter den installierten
+    # noch laesst es sich von dort entfernen.
+    #
+    # **Hier fehlte sie, in verpacken/arch/PKGBUILD und im .deb nicht.**
+    # Aufgefallen beim Probebauen zu 0.5.2, zwei Fassungen nachdem
+    # 0.5.1 ausdruecklich angetreten war, genau das zu beheben: Wer aus
+    # dem AUR installierte, bekam es trotzdem nicht. Drei Paketbauer,
+    # und nur zwei wussten davon.
+    install -Dm644 verpacken/de.stephanlefty.WOLKENErnte.metainfo.xml \
+        "${pkgdir}/usr/share/metainfo/de.stephanlefty.WOLKENErnte.metainfo.xml"
 
     # Die Symbole an den Ort, an dem Arbeitsumgebungen sie suchen.
     for groesse in 16 24 32 48 64 128 256 512; do

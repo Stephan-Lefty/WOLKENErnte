@@ -1,6 +1,6 @@
 pkgbase = wolkenernte
 	pkgdesc = Bilder und Videos aus den Wolken holen und dort aufräumen
-	pkgver = 0.5.1
+	pkgver = 0.5.2
 	pkgrel = 1
 	url = https://github.com/Stephan-Lefty/WOLKENErnte
 	arch = any
@@ -18,7 +18,7 @@ pkgbase = wolkenernte
 	optdepends = python-onnxruntime-cpu: Schlagwörter aus dem Bild
 	optdepends = perl-image-exiftool: Metadaten von Fotos und Videos (noch nicht eingebaut)
 	options = !debug
-	source = wolkenernte-0.5.1.tar.gz::https://github.com/Stephan-Lefty/WOLKENErnte/archive/refs/tags/v0.5.1.tar.gz
-	sha256sums = f67925dfc7c05059a0bce868ddb7fab4377101a363e9a8449b6533aa1c20794b
+	source = wolkenernte-0.5.2.tar.gz::https://github.com/Stephan-Lefty/WOLKENErnte/archive/refs/tags/v0.5.2.tar.gz
+	sha256sums = 4f38ccf8c75f4d5e85b3ce525435abaa0b779d79d64b83b2dbb9c9a3e8a3bf0a
 
 pkgname = wolkenernte
