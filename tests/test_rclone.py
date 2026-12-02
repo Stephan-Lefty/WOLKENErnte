@@ -204,3 +204,72 @@ class WennEtwasFehlt(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EineAbgelaufeneAnmeldung(unittest.TestCase):
+    """rclones Hinweis nennt einen Befehl, der so nicht läuft.
+
+    Bei einem leeren OAuth-Token schreibt rclone selbst in die Meldung:
+    *please run "rclone config reconnect drive:"*. Genau so getippt
+    greift der Befehl aber auf **rclones eigenes** Konfigurat unter
+    `~/.config/rclone/` zu – WOLKENErnte benutzt ein getrenntes unter
+    `~/.config/wolkenernte/`. Dort gibt es den Zugang nicht, und die
+    Antwort wäre »didn't find section in config file«: ein zweiter
+    Fehler, der nach einem dritten Problem aussieht.
+
+    Am 02.12.2026 am eigenen Google-Zugang erlebt.
+    """
+
+    ECHT = ('drive: failed when making oauth client: failed to create '
+            'oauth client: empty token found - please run '
+            '"rclone config reconnect drive:"')
+
+    def _dienst(self, konfiguration):
+        from wolkenernte.rclone import Dienst
+
+        dienst = Dienst.__new__(Dienst)
+        dienst.konfiguration = konfiguration
+        return dienst
+
+    def test_der_befehl_nennt_unser_konfigurat(self) -> None:
+        konfig = Path("/heim/jemand/.config/wolkenernte/rclone.conf")
+        text = self._dienst(konfig)._verstaendlich("operations/list", self.ECHT)
+        self.assertIn(f"rclone --config {konfig} config reconnect drive:", text)
+
+    def test_der_urtext_bleibt_stehen(self) -> None:
+        """Wer ihn sucht, findet rclones eigene Doku."""
+        text = self._dienst(Path("/x/rclone.conf"))._verstaendlich(
+            "operations/list", self.ECHT)
+        self.assertIn(self.ECHT, text)
+
+    def test_der_zugangsname_kommt_aus_der_meldung(self) -> None:
+        """Nicht aus dem Aufruf geraten.
+
+        Bei einem Crypt- oder Union-Zugang nennt rclone den
+        *darunterliegenden* Zugang – und der ist der, den man neu
+        anmelden muss, nicht der, den WOLKENErnte angesprochen hat.
+        """
+        meldung = ('crypt: ... please run "rclone config reconnect '
+                   'google-roh:"')
+        text = self._dienst(Path("/x/rclone.conf"))._verstaendlich(
+            "operations/list", meldung)
+        self.assertIn("config reconnect google-roh:", text)
+        self.assertIn("»google-roh«", text)
+
+    def test_andere_fehler_bleiben_unberuehrt(self) -> None:
+        """Kein Ratschlag, wo keiner hilft – sonst glaubt ihn jemand."""
+        text = self._dienst(Path("/x/rclone.conf"))._verstaendlich(
+            "operations/list", "directory not found")
+        self.assertEqual(text, "operations/list: directory not found")
+
+    def test_ohne_bekanntes_konfigurat_kein_befehl(self) -> None:
+        """Ein Befehl mit »None« darin wäre schlimmer als keiner."""
+        text = self._dienst(None)._verstaendlich("operations/list", self.ECHT)
+        self.assertNotIn("--config", text)
+        self.assertIn(self.ECHT, text)
+
+    def test_keine_sterne_in_der_meldung(self) -> None:
+        """Sie steht auch im Terminal, und dort ist Markdown nur Rauschen."""
+        text = self._dienst(Path("/x/rclone.conf"))._verstaendlich(
+            "operations/list", self.ECHT)
+        self.assertNotIn("**", text)

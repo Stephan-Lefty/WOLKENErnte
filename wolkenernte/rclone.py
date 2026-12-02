@@ -74,6 +74,16 @@ STARTFRIST = 20.0
 VERSCHLUESSELT = "# Encrypted rclone configuration File"
 
 
+# Woran eine abgelaufene Anmeldung zu erkennen ist. rclone schreibt den
+# Befehl, den *es* für richtig hält, selbst in die Meldung hinein - und
+# der Zugangsname steht genau dort. Ihn daraus zu lesen ist exakter, als
+# ihn aus dem Aufruf zu raten: Bei einem Union- oder Crypt-Zugang ist
+# der Name in der Meldung der *darunterliegende*, und der ist der, den
+# man neu anmelden muss.
+ABGELAUFEN = re.compile(
+    r'config reconnect (?P<zugang>[\w.+-]+):')
+
+
 class RcloneFehler(Exception):
     """rclone fehlt, ist zu alt, oder der Dienst antwortet nicht."""
 
@@ -171,9 +181,17 @@ class Dienst:
     """
 
     def __init__(self, prozess: subprocess.Popen, port: int,
-                 benutzer: str, kennwort: str) -> None:
+                 benutzer: str, kennwort: str,
+                 konfiguration: Path | None = None) -> None:
         self.prozess = prozess
         self.port = port
+        # **Für die Fehlermeldungen gebraucht, nicht fürs Sprechen.**
+        # rclone verweist in seinen eigenen Meldungen auf Befehle wie
+        # »rclone config reconnect drive:« – und meint damit *sein*
+        # Konfigurat unter ~/.config/rclone/. WOLKENErnte benutzt ein
+        # eigenes; der Befehl liefe also auf die falsche Datei und
+        # antwortete »didn't find section in config file«.
+        self.konfiguration = konfiguration
         self._kopf = "Basic " + base64.b64encode(
             f"{benutzer}:{kennwort}".encode()
         ).decode()
@@ -267,7 +285,7 @@ class Dienst:
         except OSError as fehler:
             raise RcloneFehler(f"rclone ließ sich nicht starten: {fehler}")
 
-        dienst = cls(prozess, port, benutzer, kennwort)
+        dienst = cls(prozess, port, benutzer, kennwort, konfiguration)
         dienst._warten(frist)
         if konfiguration is not None and ist_verschluesselt(konfiguration):
             dienst._kennwort_pruefen(konfiguration)
@@ -336,9 +354,34 @@ class Dienst:
                 grund = json.loads(roh).get("error", "")
             except (json.JSONDecodeError, ValueError):
                 grund = roh.decode(errors="replace")[:200]
-            raise RcloneFehler(f"{weg}: {grund or fehler.reason}")
+            raise RcloneFehler(self._verstaendlich(
+                weg, grund or str(fehler.reason)))
         except (urllib.error.URLError, TimeoutError, OSError) as fehler:
             raise RcloneFehler(f"{weg}: {fehler}")
+
+    def _verstaendlich(self, weg: str, grund: str) -> str:
+        """Einen Hinweis von rclone brauchbar machen, statt ihn zu ersetzen.
+
+        **Der Urtext bleibt stehen.** Wer ihn in eine Suchmaschine
+        tippt, findet rclones eigene Doku; eine wegübersetzte Meldung
+        nimmt ihm das. Angehängt wird nur, was im Urtext fehlt – und
+        dort fehlt das Wesentliche: Der genannte Befehl liefe ohne
+        ``--config`` auf rclones eigenes Konfigurat, nicht auf unseres.
+        """
+        hinweis = ABGELAUFEN.search(grund)
+        if not hinweis or self.konfiguration is None:
+            return f"{weg}: {grund}"
+        zugang = hinweis.group("zugang")
+        return (
+            f"{weg}: {grund}\n\n"
+            f"Die Anmeldung bei »{zugang}« ist abgelaufen – das passiert "
+            f"bei Google und Microsoft von Zeit zu Zeit. Eine neue holt "
+            f"dieser Befehl im Terminal; er öffnet den Browser:\n\n"
+            f"    rclone --config {self.konfiguration} config reconnect "
+            f"{zugang}:\n\n"
+            f"Das »--config« gehört dazu: Ohne es nähme rclone sein "
+            f"eigenes Konfigurat und fände »{zugang}« dort gar nicht."
+        )
 
     # -- Was WOLKENErnte davon braucht -------------------------------------
 

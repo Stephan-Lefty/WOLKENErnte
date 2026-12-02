@@ -4,6 +4,22 @@
 
 Alle nennenswerten Änderungen an WOLKENErnte. Neueste zuerst.
 
+## Unveröffentlicht
+
+**Eine abgelaufene Google-Anmeldung schickte in die Irre.** rclone schreibt bei
+leerem Token selbst einen Befehl in die Meldung: *please run »rclone config
+reconnect drive:«*. Genau so getippt greift der aber auf **rclones eigenes**
+Konfigurat unter `~/.config/rclone/` zu – WOLKENErnte benutzt ein getrenntes
+unter `~/.config/wolkenernte/`. Dort gibt es den Zugang nicht, und die Antwort
+wäre »didn't find section in config file«: ein zweiter Fehler, der nach einem
+dritten Problem aussieht.
+
+Der Urtext bleibt jetzt stehen – wer ihn sucht, findet rclones eigene Doku –,
+aber darunter steht der Befehl mit `--config` und dem richtigen Pfad. Der
+Zugangsname wird dabei **aus der Meldung gelesen**, nicht aus dem Aufruf
+geraten: Bei einem Crypt- oder Union-Zugang nennt rclone den darunterliegenden,
+und der ist der, den man neu anmelden muss.
+
 ## 0.5.2 – 2026-12-02
 
 ### Behoben
