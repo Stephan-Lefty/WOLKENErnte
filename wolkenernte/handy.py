@@ -181,8 +181,29 @@ def bilder(geraet: Geraet) -> list[Path]:
     if not geraet.eingehaengt:
         raise HandyFehler(f"{geraet.name} ist nicht eingehängt.")
 
+    # **Eingehängt heißt nicht lesbar.** Ein gesperrtes Telefon gibt
+    # über MTP gar nichts heraus – nicht einmal die Liste seiner
+    # Speicher. Der Einhängepunkt steht trotzdem da, und ohne diese
+    # Unterscheidung meldete das Programm »0 Aufnahmen«: Das liest sich
+    # wie »dein Handy hat keine Fotos« und schickt in die Irre.
+    # Am 03.12.2026 genau so erlebt, nachdem der Bildschirm wieder
+    # zugegangen war.
+    try:
+        speicher_liste = sorted(geraet.pfad.iterdir())
+    except OSError as fehler:
+        raise HandyFehler(f"{geraet.name} antwortet nicht: {fehler}")
+
+    if not speicher_liste:
+        raise HandyFehler(
+            f"{geraet.name} ist eingehängt, gibt aber nichts heraus – "
+            f"nicht einmal die Liste seiner Speicher.\n\n"
+            f"Das heißt fast immer: Der Bildschirm ist gesperrt. Android "
+            f"gibt den Speicher nur bei entsperrtem Gerät frei, auch wenn "
+            f"die Dateiübertragung schon eingeschaltet ist. Entsperren "
+            f"und den Befehl wiederholen.")
+
     gefunden: list[Path] = []
-    for speicher in sorted(geraet.pfad.iterdir()):
+    for speicher in speicher_liste:
         if not speicher.is_dir():
             continue
         for ordner in BILDORDNER:
@@ -287,16 +308,59 @@ def abgleichen(archiv: Path, dateien: list[Path], *, melden=None) -> Abgleich:
              else ergebnis.neu).append(datei)
             continue
 
-        a_groesse, a_pfad = treffer[0]
-        if a_groesse == groesse:
+        if any(a_groesse == groesse for a_groesse, _ in treffer):
             ergebnis.schon_da.append(datei)
             continue
 
+        # **Der Dateiname ist kein Beweis.** Im Bestand des Entwicklers
+        # sind 157 Namen doppelt vergeben – »DSC02541.JPG« gibt es
+        # zweimal, und WhatsApp vergibt »IMG-20230522-WA0000.jpg« ohne
+        # jede Rücksicht auf Eindeutigkeit. Den ersten Treffer zu
+        # nehmen hieße, womöglich gegen ein **anderes Bild** zu
+        # vergleichen; in Stufe 2 würde damit die falsche Datei
+        # weggeräumt.
+        #
+        # Deshalb entscheidet der Wahrnehmungs-Fingerabdruck, welcher
+        # Kandidat gemeint ist – dieselbe Mechanik, mit der das
+        # Programm seit jeher Doppelgänger findet. Findet sich keiner,
+        # gilt die Datei als neu: zwei Bilder im Archiv sind besser als
+        # eine falsche Entscheidung.
+        partner = _derselbe(datei, archiv, treffer)
+        if partner is None:
+            ergebnis.neu.append(datei)
+            continue
+
         links = fassung_von(datei)
-        rechts = fassung_von(archiv / a_pfad)
-        ergebnis.abweichend.append((datei, a_pfad, vergleichen(links, rechts)))
+        rechts = fassung_von(archiv / partner)
+        ergebnis.abweichend.append((datei, partner, vergleichen(links, rechts)))
 
     return ergebnis
+
+
+def _derselbe(datei: Path, archiv: Path,
+              kandidaten: list[tuple[int, str]]) -> str | None:
+    """Welcher Archivpfad dieselbe Aufnahme zeigt – oder keiner.
+
+    Verglichen wird über :func:`aehnlich.fingerabdruck`, und zwar mit
+    derselben Schwelle wie bei der Doppelgängersuche. Ein Fingerabdruck
+    ohne Aussagekraft – ein fast einfarbiges Bild – zählt **nicht** als
+    Treffer: Zwei weiße Flächen sehen sich zwangsläufig ähnlich.
+    """
+    from .aehnlich import SCHWELLE, abstand, aussagekraeftig, fingerabdruck
+
+    meiner = fingerabdruck(datei)
+    if meiner is None or not aussagekraeftig(meiner):
+        return None
+
+    bester, bester_abstand = None, SCHWELLE + 1
+    for _, pfad in kandidaten:
+        seiner = fingerabdruck(archiv / pfad)
+        if seiner is None or not aussagekraeftig(seiner):
+            continue
+        d = abstand(meiner, seiner)
+        if d < bester_abstand:
+            bester, bester_abstand = pfad, d
+    return bester if bester_abstand <= SCHWELLE else None
 
 
 def bericht(archiv: Path, *, holen: bool = False) -> int:
@@ -317,13 +381,17 @@ def bericht(archiv: Path, *, holen: bool = False) -> int:
 
     for roh in gefunden:
         print(f"=== {roh.name} ===")
+        # **Beide Schritte im selben Fangnetz.** Ein erster Entwurf
+        # fing nur das Einhängen ab; die Meldung über das gesperrte
+        # Telefon flog dann als unbehandelte Ausnahme mitsamt
+        # Rückverfolgung heraus - eine verständliche Auskunft, die wie
+        # ein Programmabsturz aussieht.
         try:
             geraet = einhaengen(roh)
+            dateien = bilder(geraet)
         except HandyFehler as fehler:
             print(f"{fehler}\n")
             continue
-
-        dateien = bilder(geraet)
         print(f"  {len(dateien)} Aufnahmen (Papierkorb ausgenommen)")
         if not dateien:
             continue

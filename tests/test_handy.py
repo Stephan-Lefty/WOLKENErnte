@@ -14,6 +14,12 @@ import unittest
 from pathlib import Path
 
 from wolkenernte.bestand import Bestand
+
+try:
+    import PIL  # noqa: F401
+    _HAT_PILLOW = True
+except ImportError:
+    _HAT_PILLOW = False
 from wolkenernte.handy import (
     GESPERRT,
     Geraet,
@@ -101,6 +107,7 @@ class DerAbgleichOhneUebertragung(unittest.TestCase):
 
     def _im_archiv(self, name: str, inhalt: bytes) -> None:
         datei = self.archiv / name
+        datei.parent.mkdir(parents=True, exist_ok=True)
         datei.write_bytes(inhalt)
         bestand = Bestand(self.archiv)
         bestand.bild_merken(len(inhalt), abs(hash(name)) % 10**9, pfad=name)
@@ -136,14 +143,91 @@ class DerAbgleichOhneUebertragung(unittest.TestCase):
         ergebnis = abgleichen(self.archiv, [datei])
         self.assertEqual(ergebnis.schon_da, [datei])
 
+    def _bild(self, muster: int, breite: int = 320, hoehe: int = 240,
+              guete: int = 90) -> bytes:
+        """Ein Bild, das sich wie ein Foto verhält.
+
+        **Weiche Verläufe und wenige große Flächen**, kein feines
+        Muster. Der erste Anlauf nahm ein Schachbrett – und scheiterte
+        genau daran: Dieselbe Aufnahme einmal mit Güte 95 und einmal
+        mit 40 gespeichert ergab Fingerabdrücke im Abstand 5, über der
+        Schwelle 3. Ein feines Muster ist maximal empfindlich für
+        JPEG-Artefakte; ein Foto ist es nicht. Mit dieser Vorlage
+        gemessen: derselbe Inhalt stark komprimiert ergibt Abstand 1,
+        auf halbe Kantenlänge verkleinert Abstand 2, ein anderes Bild
+        Abstand 18.
+
+        Dieselbe Falle steht in CLAUDE.md – Testmuster müssen relativ
+        zur Bildgröße definiert sein und dürfen beim Verkleinern nicht
+        zu gleichmäßigem Grau werden.
+        """
+        import io
+
+        from PIL import Image
+
+        bild = Image.new("RGB", (breite, hoehe))
+        pixel = bild.load()
+        for x in range(breite):
+            for y in range(hoehe):
+                himmel = int(200 - 120 * y / hoehe)
+                oben = y < hoehe * 0.45
+                rot = himmel if oben else int(60 + 90 * (x / breite))
+                gruen = (int(himmel * 0.9) if oben
+                         else int(100 + 60 * (y / hoehe)))
+                blau = 230 if oben else int(40 + 30 * muster)
+                if muster and (x // (breite // 3)) == muster % 3 \
+                        and y > hoehe * 0.5:
+                    rot, gruen, blau = 230, 220, 200
+                pixel[x, y] = (min(rot, 255), min(gruen, 255), min(blau, 255))
+        puffer = io.BytesIO()
+        bild.save(puffer, "JPEG", quality=guete)
+        return puffer.getvalue()
+
+    @unittest.skipUnless(_HAT_PILLOW, "ohne Pillow")
     def test_abweichende_groesse_wird_geurteilt(self) -> None:
-        self._im_archiv("IMG_1.jpg", b"x" * 500)
-        datei = self._am_handy("IMG_1.jpg", b"x" * 900)
+        gut = self._bild(1, guete=95)
+        sparsam = self._bild(1, guete=30)
+        self._im_archiv("IMG_1.jpg", sparsam)
+        datei = self._am_handy("IMG_1.jpg", gut)
         ergebnis = abgleichen(self.archiv, [datei])
-        self.assertEqual(len(ergebnis.abweichend), 1)
+        self.assertEqual(len(ergebnis.abweichend), 1,
+                         f"nicht als Fassung erkannt: {ergebnis}")
         handy_datei, archivpfad, _ = ergebnis.abweichend[0]
         self.assertEqual(handy_datei, datei)
         self.assertEqual(archivpfad, "IMG_1.jpg")
+
+    @unittest.skipUnless(_HAT_PILLOW, "ohne Pillow")
+    def test_gleicher_name_aber_anderes_bild_wird_nicht_gepaart(self) -> None:
+        """**Der Fall, der Stufe 2 gefährlich machen würde.**
+
+        Im Bestand des Entwicklers sind 157 Dateinamen doppelt
+        vergeben, und WhatsApp vergibt »IMG-20230522-WA0000.jpg« ohne
+        jede Rücksicht auf Eindeutigkeit. Würde allein der Name
+        entscheiden, verglichen das Programm zwei **verschiedene**
+        Aufnahmen und erklärte eine davon zur schlechteren Fassung –
+        in Stufe 2 wäre das ein Löschbefehl auf das falsche Bild.
+
+        Der Wahrnehmungs-Fingerabdruck verhindert das. Findet sich kein
+        Partner, gilt die Datei als neu: zwei Bilder im Archiv sind
+        besser als eine falsche Entscheidung.
+        """
+        self._im_archiv("IMG-20230522-WA0000.jpg", self._bild(0))
+        datei = self._am_handy("IMG-20230522-WA0000.jpg", self._bild(2))
+        ergebnis = abgleichen(self.archiv, [datei])
+        self.assertEqual(ergebnis.abweichend, [],
+                         "zwei verschiedene Bilder wurden gepaart")
+        self.assertEqual(ergebnis.neu, [datei])
+
+    @unittest.skipUnless(_HAT_PILLOW, "ohne Pillow")
+    def test_bei_mehreren_namensgleichen_gewinnt_der_fingerabdruck(self) -> None:
+        """Nicht der erste Treffer in der Datenbank – der passende."""
+        self._im_archiv("DSC02541.JPG", self._bild(0))
+        self._im_archiv("unterordner/DSC02541.JPG", self._bild(2, guete=30))
+        datei = self._am_handy("DSC02541.JPG", self._bild(2, guete=95))
+        ergebnis = abgleichen(self.archiv, [datei])
+        self.assertEqual(len(ergebnis.abweichend), 1, str(ergebnis))
+        self.assertEqual(ergebnis.abweichend[0][1],
+                         "unterordner/DSC02541.JPG")
 
     def test_ohne_datenbank_ist_alles_neu(self) -> None:
         datei = self._am_handy("IMG_1.jpg", b"x" * 500)
