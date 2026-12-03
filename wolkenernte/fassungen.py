@@ -1,0 +1,148 @@
+"""Zwei Fassungen derselben Aufnahme – welche ist die bessere?
+
+**»Nimm die größere Datei« ist falsch, und zwar nachweislich.** Am
+03.12.2026 sind 550 Aufnahmen eines Handys gegen das Archiv gehalten
+worden. 533 waren bytegleich schon da, 14 wichen ab – und diese 14
+zerfielen in drei Gruppen, die man unterschiedlich behandeln muss:
+
+*Sechs hatten ein anderes Seitenverhältnis.* ``IMG_20260109_110958675``
+liegt auf dem Handy als 1854×2781 vor, im Archiv als 4096×3072. Das ist
+keine schlechtere Auflösung, das ist ein **anderer Bildausschnitt** –
+ein Zuschnitt, den jemand absichtlich gemacht hat. Wer hier »die
+bessere« behält, wirft eine Bearbeitung weg.
+
+*Vier waren auf dem Handy besser, auf verräterische Weise:* gleiche
+Pixelzahl, mehr Daten. 4096×3072 auf beiden Seiten, 1,27 MB gegen
+0,93 MB. Das ist Googles »Speicherplatz sparen« – dieselbe Aufnahme,
+nachträglich zusammengedrückt. Das Handy hat das Original.
+
+*Vier waren im Archiv besser*, teils mehr Pixel, teils mehr Daten bei
+gleichen Pixeln.
+
+Daraus folgt die Regel, die dieses Modul anwendet – und sie entscheidet
+im Zweifel **gar nichts**.
+"""
+
+from __future__ import annotations
+
+import io
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+
+#: Wie stark sich das Seitenverhältnis unterscheiden darf, bevor zwei
+#: Bilder als verschiedene Ausschnitte gelten.
+#:
+#: **Nicht null.** Ein Zuschnitt um wenige Pixel – etwa weil eine
+#: Bearbeitung auf gerade Maße rundet – ist noch dasselbe Bild. Ein
+#: Seitenverhältnis von 1,333 gegen 1,500 ist es nicht. Der Wert liegt
+#: dazwischen und ist am gemessenen Bestand geprüft: Die sechs echten
+#: Zuschnitte lagen alle weit darüber, die acht Kompressionsfälle alle
+#: bei exakt 0.
+SPIELRAUM = 0.01
+
+
+class Urteil(Enum):
+    """Was über zwei Fassungen zu sagen ist."""
+
+    GLEICH = "bytegleich"
+    LINKS = "die erste ist besser"
+    RECHTS = "die zweite ist besser"
+    VERSCHIEDEN = "anderer Bildausschnitt – beide behalten"
+    UNKLAR = "nicht zu entscheiden"
+
+
+@dataclass(frozen=True)
+class Fassung:
+    """Was über eine Datei bekannt sein muss, um sie zu vergleichen."""
+
+    pfad: str
+    bytes: int
+    breite: int = 0
+    hoehe: int = 0
+
+    @property
+    def pixel(self) -> int:
+        return self.breite * self.hoehe
+
+    @property
+    def seitenverhaeltnis(self) -> float:
+        """Immer ≥ 1 – die Aufnahmerichtung spielt keine Rolle.
+
+        **Hochkant und quer sind dieselbe Aufnahme.** Am Testgerät lag
+        dasselbe Bild einmal als 2304×4096 und einmal als 4096×2304
+        vor: identische Pixelzahl, nur anders herum abgelegt, weil die
+        eine Fassung die EXIF-Aufnahmerichtung schon eingerechnet hat.
+        Ohne diese Normierung gälten sie als verschiedene Bilder.
+        """
+        kurz, lang = sorted((self.breite, self.hoehe))
+        return lang / kurz if kurz else 0.0
+
+
+def masse_lesen(rohdaten: bytes) -> tuple[int, int]:
+    """Breite und Höhe aus den Bilddaten. ``(0, 0)``, wenn es nicht geht."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return (0, 0)
+    try:
+        with Image.open(io.BytesIO(rohdaten)) as bild:
+            return bild.size
+    except Exception:
+        # Videos, beschädigte Dateien, unbekannte Formate. Für uns
+        # alle gleichbedeutend mit »keine Maße«.
+        return (0, 0)
+
+
+def fassung_von(datei: Path, *, rohdaten: bytes | None = None) -> Fassung:
+    """Eine Datei als :class:`Fassung`, Maße inklusive."""
+    daten = rohdaten if rohdaten is not None else datei.read_bytes()
+    breite, hoehe = masse_lesen(daten)
+    return Fassung(str(datei), len(daten), breite, hoehe)
+
+
+def vergleichen(links: Fassung, rechts: Fassung) -> Urteil:
+    """Welche der beiden Fassungen die bessere ist.
+
+    **Im Zweifel keine.** Lieber zwei Dateien im Archiv als eine
+    verlorene Bearbeitung; das Programm verspricht an jeder anderen
+    Stelle dasselbe.
+    """
+    if links.bytes == rechts.bytes and links.pixel == rechts.pixel:
+        return Urteil.GLEICH
+
+    # Ohne Maße – Videos, kaputte Dateien – wird nicht geurteilt. Die
+    # Dateigröße allein sagt bei einem Video gar nichts: ein anderer
+    # Schnitt ist kürzer und deshalb kleiner.
+    if not links.pixel or not rechts.pixel:
+        return Urteil.UNKLAR
+
+    if abs(links.seitenverhaeltnis - rechts.seitenverhaeltnis) > SPIELRAUM:
+        return Urteil.VERSCHIEDEN
+
+    if links.pixel != rechts.pixel:
+        return Urteil.LINKS if links.pixel > rechts.pixel else Urteil.RECHTS
+
+    # Gleiche Pixelzahl, verschiedene Dateigröße: Eine der beiden wurde
+    # nachträglich zusammengedrückt. Die größere ist das Original.
+    if links.bytes == rechts.bytes:
+        return Urteil.GLEICH
+    return Urteil.LINKS if links.bytes > rechts.bytes else Urteil.RECHTS
+
+
+def in_worten(urteil: Urteil, links: Fassung, rechts: Fassung) -> str:
+    """Eine Zeile, die den Grund nennt – nicht nur das Ergebnis."""
+    masse = (f"{links.breite}×{links.hoehe} {links.bytes/1e6:.2f} MB  gegen  "
+             f"{rechts.breite}×{rechts.hoehe} {rechts.bytes/1e6:.2f} MB")
+    if urteil is Urteil.VERSCHIEDEN:
+        return f"{masse} – anderer Bildausschnitt, beide behalten"
+    if urteil is Urteil.GLEICH:
+        return f"{masse} – dieselbe Datei"
+    if urteil is Urteil.UNKLAR:
+        return f"{masse} – ohne Maße nicht zu entscheiden"
+    besser, schlechter = ((links, rechts) if urteil is Urteil.LINKS
+                          else (rechts, links))
+    grund = ("mehr Pixel" if besser.pixel > schlechter.pixel
+             else "gleiche Pixel, mehr Daten – die andere wurde "
+                  "nachträglich zusammengedrückt")
+    return f"{masse} – {urteil.value} ({grund})"

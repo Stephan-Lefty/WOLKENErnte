@@ -1,0 +1,141 @@
+"""Welche von zwei Fassungen die bessere ist.
+
+**Die Zahlen hier sind gemessen, nicht ausgedacht.** Am 03.12.2026
+wurden 550 Aufnahmen eines Motorola edge 50 neo gegen ein Archiv aus
+15.191 Dateien gehalten. 533 waren bytegleich schon da, 3 unbekannt,
+14 wichen ab – und genau diese 14 stehen hier als Testfälle, mit ihren
+echten Maßen und Größen.
+
+Sie widerlegen die naheliegende Regel »nimm die größere Datei«
+dreifach, und jede Widerlegung ist ein eigener Test.
+"""
+
+from __future__ import annotations
+
+import unittest
+
+from wolkenernte.fassungen import Fassung, Urteil, in_worten, vergleichen
+
+
+def _f(breite: int, hoehe: int, megabyte: float, name: str = "x.jpg"):
+    return Fassung(name, int(megabyte * 1e6), breite, hoehe)
+
+
+class DieGemessenenFaelle(unittest.TestCase):
+    """Jeder dieser Fälle lag am 03.12.2026 wirklich so vor."""
+
+    def test_zuschnitt_wird_nicht_entschieden(self) -> None:
+        """IMG_20260109_110958675_HDR – der wichtigste Fall.
+
+        Handy 1854×2781, Archiv 4096×3072. Das Archiv hat mehr als
+        doppelt so viele Pixel – und wäre nach jeder naiven Regel »die
+        bessere«. Es ist aber **ein anderes Bild**: Die Seitenverhält-
+        nisse sind 1,50 gegen 1,33, die Handyfassung ist ein
+        absichtlicher Zuschnitt. Wer hier aufräumt, wirft eine
+        Bearbeitung weg.
+        """
+        self.assertIs(
+            vergleichen(_f(1854, 2781, 0.84), _f(4096, 3072, 2.73)),
+            Urteil.VERSCHIEDEN)
+
+    def test_weitere_zuschnitte(self) -> None:
+        for links, rechts in (((1965, 1131, 0.28), (4096, 3072, 2.02)),
+                              ((2257, 1876, 0.29), (4096, 3072, 1.31)),
+                              ((3315, 2149, 1.50), (4096, 3072, 2.21)),
+                              ((2827, 2828, 3.20), (4153, 2828, 4.57)),
+                              ((1635, 2907, 0.97), (4096, 3072, 4.18))):
+            with self.subTest(links=links):
+                self.assertIs(vergleichen(_f(*links), _f(*rechts)),
+                              Urteil.VERSCHIEDEN)
+
+    def test_googles_sparfassung_wird_erkannt(self) -> None:
+        """IMG_20261129_090446080_HDR_PORTRAIT – der lohnende Fall.
+
+        4096×3072 auf beiden Seiten, aber 1,27 MB auf dem Handy gegen
+        0,93 MB im Archiv. Gleiche Pixel, weniger Daten: Die
+        Archivfassung wurde nachträglich zusammengedrückt – Googles
+        »Speicherplatz sparen«. Das Handy hat das Original.
+        """
+        self.assertIs(
+            vergleichen(_f(4096, 3072, 1.27), _f(4096, 3072, 0.93)),
+            Urteil.LINKS)
+
+    def test_gedrehte_ablage_ist_dieselbe_aufnahme(self) -> None:
+        """IMG_20250511_114420476_HDR_PORTRAIT – die Falle.
+
+        Handy 2304×4096, Archiv 4096×2304. Identische Pixelzahl, nur
+        anders herum abgelegt – die eine Fassung hat die
+        EXIF-Aufnahmerichtung schon eingerechnet. Ohne Normierung auf
+        »lange Seite durch kurze« gälten sie als verschiedene Bilder,
+        und der lohnende Fall ginge verloren.
+        """
+        self.assertIs(
+            vergleichen(_f(2304, 4096, 1.17), _f(4096, 2304, 0.44)),
+            Urteil.LINKS)
+
+    def test_archiv_mit_mehr_daten(self) -> None:
+        """IMG_20260109_112045920 – andersherum derselbe Fall."""
+        self.assertIs(
+            vergleichen(_f(4096, 3072, 1.82), _f(4096, 3072, 2.58)),
+            Urteil.RECHTS)
+
+
+class DieRegelImEinzelnen(unittest.TestCase):
+    def test_bytegleich(self) -> None:
+        self.assertIs(vergleichen(_f(100, 100, 1.0), _f(100, 100, 1.0)),
+                      Urteil.GLEICH)
+
+    def test_mehr_pixel_gewinnt(self) -> None:
+        """Bei gleichem Seitenverhältnis – und sogar mit weniger Daten.
+
+        Eine sparsam gespeicherte 4000er-Fassung ist mehr wert als eine
+        üppig gespeicherte 2000er.
+        """
+        self.assertIs(vergleichen(_f(4000, 3000, 1.0), _f(2000, 1500, 9.0)),
+                      Urteil.LINKS)
+
+    def test_ohne_masse_wird_nicht_geurteilt(self) -> None:
+        """Videos und kaputte Dateien.
+
+        Bei einem Video sagt die Dateigröße gar nichts – ein anderer
+        Schnitt ist kürzer und deshalb kleiner.
+        """
+        self.assertIs(vergleichen(Fassung("a.mp4", 90_000_000),
+                                  Fassung("b.mp4", 10_000_000)),
+                      Urteil.UNKLAR)
+
+    def test_kleiner_rundungsunterschied_ist_kein_zuschnitt(self) -> None:
+        """Eine Bearbeitung, die auf gerade Maße rundet.
+
+        4096×3072 ist 1,3333, 4095×3072 ist 1,3330 – dasselbe Bild.
+        """
+        self.assertIs(vergleichen(_f(4096, 3072, 2.0), _f(4095, 3072, 1.0)),
+                      Urteil.LINKS)
+
+    def test_deutlich_anderes_verhaeltnis_ist_ein_zuschnitt(self) -> None:
+        self.assertIs(vergleichen(_f(4000, 3000, 2.0), _f(4000, 2000, 2.0)),
+                      Urteil.VERSCHIEDEN)
+
+    def test_null_pixel_stuerzt_nicht_ab(self) -> None:
+        self.assertEqual(Fassung("x", 1, 0, 0).seitenverhaeltnis, 0.0)
+
+
+class DerGrundStehtDabei(unittest.TestCase):
+    """Ein Urteil ohne Begründung kann niemand nachprüfen."""
+
+    def test_zuschnitt_nennt_den_grund(self) -> None:
+        links, rechts = _f(1854, 2781, 0.84), _f(4096, 3072, 2.73)
+        text = in_worten(vergleichen(links, rechts), links, rechts)
+        self.assertIn("anderer Bildausschnitt", text)
+        self.assertIn("1854×2781", text)
+        self.assertIn("4096×3072", text)
+
+    def test_kompression_nennt_den_grund(self) -> None:
+        links, rechts = _f(4096, 3072, 1.27), _f(4096, 3072, 0.93)
+        text = in_worten(vergleichen(links, rechts), links, rechts)
+        self.assertIn("zusammengedrückt", text)
+
+    def test_mehr_pixel_nennt_den_grund(self) -> None:
+        links, rechts = _f(4000, 3000, 1.0), _f(2000, 1500, 1.0)
+        text = in_worten(vergleichen(links, rechts), links, rechts)
+        self.assertIn("mehr Pixel", text)

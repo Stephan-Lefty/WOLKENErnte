@@ -214,6 +214,12 @@ def main(argv: list[str] | None = None) -> int:
                         "(nach einer Änderung an der Begriffsliste)")
 
     p = unter.add_parser(
+        "handy", help="Bilder von einem angeschlossenen Handy holen")
+    p.add_argument("archiv", type=Path)
+    p.add_argument("--holen", action="store_true",
+                   help="tatsächlich übernehmen statt nur zu vergleichen")
+
+    p = unter.add_parser(
         "datum", help="fehlende Aufnahmedaten aus dem Bild nachtragen "
         "(bis 0.5.2 las erfassen nur Googles JSON-Dateien)"
     )
@@ -318,6 +324,10 @@ def main(argv: list[str] | None = None) -> int:
         return bericht(archiv,
                        mit_bilderkennung=not werte.ohne_bilderkennung,
                        nur_fehlende=not werte.alle)
+
+    if werte.befehl == "handy":
+        from .handy import bericht as handy_bericht
+        return handy_bericht(archiv, holen=werte.holen)
 
     if werte.befehl == "datum":
         from .datum import bericht as datum_bericht
