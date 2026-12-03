@@ -12,7 +12,7 @@
 # suchen.
 
 pkgname=wolkenernte
-pkgver=0.5.3
+pkgver=0.5.4
 pkgrel=1
 pkgdesc="Bilder und Videos aus den Wolken holen und dort aufräumen"
 arch=('any')
@@ -46,7 +46,7 @@ options=(!debug)
 # kollidierte, das eine gleichnamige Marke hat.
 _archiv="WOLKENErnte-${pkgver}"
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('d19d4dcba4a639866d63e0726cc2719fcbf72e21af6a4d2be3e8259148566cbf')
+sha256sums=('ea606c68b9cbeb9ba9c847469e913f58a8e1bdf649d1ea0b87580078fea1d63b')
 
 build() {
     cd "${_archiv}"
