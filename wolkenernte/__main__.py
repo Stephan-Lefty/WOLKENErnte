@@ -226,6 +226,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("archiv", type=Path)
     p.add_argument("--wirklich", action="store_true",
                    help="tatsächlich eintragen statt nur zu zählen")
+    p.add_argument("--auch-dateinamen", action="store_true",
+                   help="wo kein EXIF steht, das Datum aus dem Dateinamen "
+                        "lesen (IMG_20240508_…) – das schwächere Zeichen")
 
     p = unter.add_parser(
         "uhrzeit", help="die EXIF-Uhrzeit in einem alten Archiv nachrechnen "
@@ -331,7 +334,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if werte.befehl == "datum":
         from .datum import bericht as datum_bericht
-        return datum_bericht(archiv, wirklich=werte.wirklich)
+        return datum_bericht(archiv, wirklich=werte.wirklich,
+                             auch_dateinamen=werte.auch_dateinamen)
 
     if werte.befehl == "uhrzeit":
         from .uhrzeit import bericht

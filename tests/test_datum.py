@@ -20,7 +20,7 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from wolkenernte.bestand import Bestand
@@ -159,3 +159,142 @@ class OhneArchivKeinAbsturz(unittest.TestCase):
         self.addCleanup(shutil.rmtree, leer, ignore_errors=True)
         self.assertEqual(durchsehen(leer), ([], 0))
         self.assertEqual(nachtragen(leer, []), 0)
+
+
+class DasDatumImDateinamen(unittest.TestCase):
+    """Das schwächere Zeichen – deshalb nur mit ``--auch-dateinamen``.
+
+    **Dieses Projekt hat sich an Dateinamen schon einmal verbrannt.**
+    Ein Muster, das ``_<Ziffern>`` entfernte, machte aus
+    ``IMG_20210110_113920`` den Stamm ``img``; damit hätte jedes
+    Kamerabild denselben gehabt und alles wäre »dieselbe Aufnahme«
+    gewesen. Darum hier: bekanntes Präfix **und** genau acht Ziffern
+    **und** ein plausibles Datum.
+
+    Am 03.12.2026 am echten Bestand gemessen: 1.566 von 2.141
+    undatierten Bildern tragen ihr Datum im Namen – nicht nur die vom
+    Handy, sondern auch die bearbeiteten Google-Fassungen, denen beim
+    Bearbeiten das EXIF abhandenkam.
+    """
+
+    HEUTE = date(2026, 12, 3)
+
+    def _zeit(self, name: str):
+        from wolkenernte.datum import zeit_aus_namen
+
+        return zeit_aus_namen(name, heute=self.HEUTE)
+
+    def test_kamera_mit_uhrzeit(self) -> None:
+        zeit = self._zeit("IMG_20240508_081232_753.jpg")
+        self.assertEqual(zeit.strftime("%Y-%m-%d %H:%M:%S"),
+                         "2024-05-08 08:12:32")
+
+    def test_whatsapp_ohne_uhrzeit_bekommt_mittag(self) -> None:
+        """**Nicht Mitternacht.**
+
+        Ein Datum um 00:00 machte in diesem Projekt schon einmal fast
+        jedes Bild zur »Nachtaufnahme«. Mittag ist für »irgendwann an
+        diesem Tag« die am wenigsten falsche Annahme.
+        """
+        zeit = self._zeit("IMG-20250405-WA0012.jpg")
+        self.assertEqual(zeit.strftime("%Y-%m-%d %H:%M"), "2025-04-05 12:00")
+
+    def test_bildschirmfoto_und_aufzeichnung(self) -> None:
+        self.assertEqual(
+            self._zeit("Screenshot_20261203-135225_Proton Mail.png")
+            .strftime("%Y-%m-%d %H:%M"), "2026-12-03 13:52")
+        self.assertEqual(
+            self._zeit("screen-20261124-123753.mp4")
+            .strftime("%Y-%m-%d %H:%M"), "2026-11-24 12:37")
+
+    def test_video(self) -> None:
+        self.assertEqual(
+            self._zeit("VID_20261004_120027691.mp4")
+            .strftime("%Y-%m-%d %H:%M"), "2026-10-04 12:00")
+
+    def test_angehaengtes_beiwerk_stoert_nicht(self) -> None:
+        """»-bearbeitet«, »-EFFECTS«, »~2« – alles nach dem Datum."""
+        zeit = self._zeit("IMG_20251007_192256867_HDR-EFFECTS-bearbeitet-2.jpg")
+        self.assertEqual(zeit.strftime("%Y-%m-%d %H:%M"), "2025-10-07 19:22")
+
+    def test_ohne_bekanntes_praefix_nichts(self) -> None:
+        """**Der Kern der Absicherung.**
+
+        ``Komoot-1777649484064.mp4`` trägt eine lange Zahl, und
+        ``signal-2025-10-01-…`` sogar ein lesbares Datum – aber ohne
+        bekanntes Präfix wird nicht geraten.
+        """
+        for name in ("Komoot-1777649484064.mp4",
+                     "signal-2025-10-01-16-44-32-774.jpg",
+                     "dialos-story-1080x1920.png",
+                     "20240508_081232.jpg"):
+            with self.subTest(name=name):
+                self.assertIsNone(self._zeit(name))
+
+    def test_unmoegliche_daten(self) -> None:
+        for name in ("IMG_20260230_120000.jpg",      # 30. Februar
+                     "IMG_20261345_120000.jpg",      # Monat 13
+                     "IMG_19700101_120000.jpg"):     # vor 1995
+            with self.subTest(name=name):
+                self.assertIsNone(self._zeit(name))
+
+    def test_aus_der_zukunft_kommt_kein_foto(self) -> None:
+        self.assertIsNone(self._zeit("IMG_20991231_120000.jpg"))
+        self.assertIsNone(self._zeit("IMG_20261204_120000.jpg"))
+
+    def test_heute_geht_noch(self) -> None:
+        self.assertIsNotNone(self._zeit("IMG_20261203_120000.jpg"))
+
+    def test_unsinnige_uhrzeit_faellt_durch(self) -> None:
+        self.assertIsNone(self._zeit("IMG_20240508_991232.jpg"))
+
+    def test_die_zeit_traegt_eine_zeitzone(self) -> None:
+        """Sonst landet sie beim Speichern als UTC in der Datenbank."""
+        self.assertIsNotNone(self._zeit("IMG_20240508_081232.jpg").tzinfo)
+
+
+@unittest.skipUnless(HAT_PILLOW, "ohne Pillow")
+class DerSchalterEntscheidet(unittest.TestCase):
+    """Ohne ``--auch-dateinamen`` bleibt der Dateiname unbeachtet."""
+
+    def setUp(self) -> None:
+        self.archiv = Path(tempfile.mkdtemp(prefix="we-namen-"))
+        from PIL import Image
+
+        datei = self.archiv / "ohne-datum" / "IMG_20240508_081232.jpg"
+        datei.parent.mkdir(parents=True)
+        Image.new("RGB", (32, 24), (10, 80, 120)).save(datei, "JPEG")
+        bestand = Bestand(self.archiv)
+        bestand.bild_merken(datei.stat().st_size, 777,
+                            pfad="ohne-datum/IMG_20240508_081232.jpg")
+        bestand.sichern()
+        bestand.db.close()
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.archiv, ignore_errors=True)
+
+    def test_ohne_schalter_wird_nichts_gefunden(self) -> None:
+        gefunden, ohne = durchsehen(self.archiv)
+        self.assertEqual(ohne, 1)
+        self.assertEqual(gefunden, [])
+
+    def test_mit_schalter_schon(self) -> None:
+        gefunden, _ = durchsehen(self.archiv, auch_dateinamen=True)
+        self.assertEqual(len(gefunden), 1)
+        self.assertEqual(gefunden[0].woher, "Dateiname")
+        self.assertEqual(gefunden[0].zeit.strftime("%Y-%m-%d"), "2024-05-08")
+
+    def test_exif_hat_vorrang(self) -> None:
+        """Wo beides da ist, gewinnt das Bild – auch bei Widerspruch."""
+        from PIL import Image
+
+        datei = self.archiv / "ohne-datum" / "IMG_20240508_081232.jpg"
+        bild = Image.new("RGB", (32, 24), (10, 80, 120))
+        exif = bild.getexif()
+        exif[306] = "2019:03:01 07:00:00"
+        exif.get_ifd(0x8769)[36867] = "2019:03:01 07:00:00"
+        bild.save(datei, "JPEG", exif=exif)
+
+        gefunden, _ = durchsehen(self.archiv, auch_dateinamen=True)
+        self.assertEqual(gefunden[0].woher, "EXIF")
+        self.assertEqual(gefunden[0].zeit.strftime("%Y-%m-%d"), "2019-03-01")
