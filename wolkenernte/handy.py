@@ -165,8 +165,30 @@ def einhaengen(geraet: Geraet, *, frist: float = 60.0) -> Geraet:
 
 
 def ist_gesperrt(name: str) -> bool:
-    """Ob diese Datei grundsätzlich nicht geholt wird."""
+    """Ob diese **Datei** grundsätzlich nicht geholt wird."""
     return name.startswith(GESPERRT) or name.startswith(".")
+
+
+def liegt_im_versteckten(datei: Path, wurzel: Path) -> bool:
+    """Ob auf dem Weg dorthin ein versteckter Ordner liegt.
+
+    **Der Dateiname allein genügt nicht.** Android legt seinen
+    Zwischenspeicher in ``Pictures/.thumbnails`` ab, und die Dateien
+    *darin* heißen ganz normal. Am 03.12.2026 am Testgerät gezählt:
+    904 von 1.269 vermeintlich neuen Aufnahmen waren Vorschaubilder
+    aus genau diesen Ordnern.
+
+    **Dieselbe Verwechslung gab es im Projekt schon einmal.** Im
+    September hätte ein ``rglob("*")`` über das eigene Archiv 1.470
+    Vorschaubilder aus ``.wolkenernte/vorschau/`` als Bestand
+    eingetragen. Die Lehre damals wie heute: Ein Zwischenspeicher sieht
+    für eine rekursive Suche aus wie ein Bilderordner.
+    """
+    try:
+        rest = datei.relative_to(wurzel)
+    except ValueError:
+        return False
+    return any(teil.startswith(".") for teil in rest.parts[:-1])
 
 
 def bilder(geraet: Geraet) -> list[Path]:
@@ -214,6 +236,8 @@ def bilder(geraet: Geraet) -> list[Path]:
                 if not datei.is_file():
                     continue
                 if ist_gesperrt(datei.name):
+                    continue
+                if liegt_im_versteckten(datei, wurzel):
                     continue
                 if datei.suffix.lower() in MEDIEN:
                     gefunden.append(datei)

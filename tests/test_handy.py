@@ -58,6 +58,37 @@ class DerPapierkorbBleibtDrausen(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertFalse(ist_gesperrt(name))
 
+    def test_versteckte_ordner_zaehlen_auch(self) -> None:
+        """**Der Dateiname allein genügt nicht.**
+
+        Android legt seinen Zwischenspeicher in ``Pictures/.thumbnails``
+        ab, und die Dateien darin heißen ganz normal. Am 03.12.2026 am
+        Testgerät gezählt: 904 von 1.269 vermeintlich neuen Aufnahmen
+        waren Vorschaubilder aus solchen Ordnern – die Zahl fiel von
+        1.884 auf 972, als die Sperre griff.
+
+        Dieselbe Verwechslung gab es im September schon einmal, als ein
+        ``rglob`` über das eigene Archiv 1.470 Vorschaubilder aus
+        ``.wolkenernte/vorschau/`` als Bestand eintrug.
+        """
+        from wolkenernte.handy import liegt_im_versteckten
+
+        wurzel = Path("/handy/Pictures")
+        self.assertTrue(liegt_im_versteckten(
+            wurzel / ".thumbnails/1759.jpg", wurzel))
+        self.assertTrue(liegt_im_versteckten(
+            wurzel / "Album/.cache/x.jpg", wurzel))
+        self.assertFalse(liegt_im_versteckten(
+            wurzel / "Urlaub/IMG_1.jpg", wurzel))
+
+    def test_die_datei_selbst_darf_punkte_im_namen_haben(self) -> None:
+        """»mein.bild.jpg« ist kein versteckter Ordner."""
+        from wolkenernte.handy import liegt_im_versteckten
+
+        wurzel = Path("/handy/DCIM")
+        self.assertFalse(liegt_im_versteckten(
+            wurzel / "Camera/mein.bild.jpg", wurzel))
+
     def test_die_sperre_steht_an_einer_stelle(self) -> None:
         """Damit niemand sie an zweiter Stelle vergisst."""
         self.assertIn(".trashed-", GESPERRT)
