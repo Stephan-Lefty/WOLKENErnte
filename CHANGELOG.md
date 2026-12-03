@@ -4,6 +4,30 @@
 
 Alle nennenswerten Änderungen an WOLKENErnte. Neueste zuerst.
 
+## Unveröffentlicht
+
+### Neu
+
+**`wolkenernte datum <Archiv>`** trägt fehlende Aufnahmedaten aus dem EXIF nach
+– für Archive, die den in 0.5.3 behobenen Fehler schon haben. Ohne `--wirklich`
+ein Probelauf. Angefasst werden **nur Zeilen ohne Datum**; ein vorhandenes ist
+besser begründet, es kam aus den Metadaten der Quelle.
+
+Am eigenen Bestand: 2.137 Bilder ohne Datum, davon tragen **358** eines im
+EXIF – 268 aus dem Import vom Vortag und 90 ältere, die nebenbei mitprofitieren.
+Die übrigen 1.779 tragen auch im Bild keines: Bildschirmfotos und Videos.
+
+**Warum ein eigener Befehl.** `erfassen <Archiv> <Archiv>` täte es auch, legte
+dabei aber für jedes Bild einen Fundort unter einer neuen Quelle an und machte
+aus Ordnernamen womöglich Alben. Für eine Reparatur ist das zu grob.
+
+### Geändert
+
+- `erfassen` ohne Quellenangabe sagt jetzt, dass es **keine** Aufnahmedaten
+  einträgt, und nennt `wolkenernte datum`. Der alte Hinweis stand schon da, nur
+  sagte er nicht, was man stattdessen nehmen soll – er wurde prompt zum
+  Reparieren benutzt und lief eine halbe Stunde für nichts.
+
 ## 0.5.3 – 2026-12-02
 
 ### Behoben

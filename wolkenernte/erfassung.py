@@ -204,8 +204,15 @@ def _erfassen(archiv: Path, quellen: list[str | Path], dienst,
         # zeigt sie zwar, weil das Dateisystem die Wahrheit ist, aber
         # die Datenbank kennt sie nicht.
         print("  Keine Quelle angegeben – es wird nur das Archiv selbst")
-        print("  eingelesen. Orte, Titel und Alben stehen in den Quellen")
-        print("  und kommen dabei nicht dazu.")
+        print("  eingelesen: Größe, Prüfsumme und Pfad. Orte, Titel und")
+        print("  Alben stehen in den Quellen und kommen dabei nicht dazu,")
+        print("  und Aufnahmedaten auch nicht.")
+        # **Dieser Hinweis kostete eine halbe Stunde Laufzeit.** Am
+        # 03.12.2026 wurde genau dieser Aufruf zum Reparieren fehlender
+        # Aufnahmedaten benutzt - und reparierte nichts, weil er das
+        # gar nicht tut. Der Satz oben stand schon da; er sagte nur
+        # nicht, was man stattdessen nehmen soll.
+        print("  Für fehlende Aufnahmedaten: wolkenernte datum <Archiv>")
 
     with Bestand(archiv) as bestand:
         for (groesse, summe), pfad in bekannt.items():

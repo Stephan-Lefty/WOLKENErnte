@@ -214,6 +214,14 @@ def main(argv: list[str] | None = None) -> int:
                         "(nach einer Änderung an der Begriffsliste)")
 
     p = unter.add_parser(
+        "datum", help="fehlende Aufnahmedaten aus dem Bild nachtragen "
+        "(bis 0.5.2 las erfassen nur Googles JSON-Dateien)"
+    )
+    p.add_argument("archiv", type=Path)
+    p.add_argument("--wirklich", action="store_true",
+                   help="tatsächlich eintragen statt nur zu zählen")
+
+    p = unter.add_parser(
         "uhrzeit", help="die EXIF-Uhrzeit in einem alten Archiv nachrechnen "
         "(bis 0.4.1 als UTC gelesen statt als Ortszeit)"
     )
@@ -310,6 +318,10 @@ def main(argv: list[str] | None = None) -> int:
         return bericht(archiv,
                        mit_bilderkennung=not werte.ohne_bilderkennung,
                        nur_fehlende=not werte.alle)
+
+    if werte.befehl == "datum":
+        from .datum import bericht as datum_bericht
+        return datum_bericht(archiv, wirklich=werte.wirklich)
 
     if werte.befehl == "uhrzeit":
         from .uhrzeit import bericht
