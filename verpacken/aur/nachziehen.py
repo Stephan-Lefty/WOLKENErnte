@@ -138,6 +138,15 @@ def main() -> int:
     print("  cd ~/aur/wolkenernte")
     print(f"  git add PKGBUILD .SRCINFO && git commit -m '{fassung}' && "
           f"git push")
+
+    # **Und das hier, weil es zweimal liegengeblieben ist.** Bei 0.5.3
+    # und 0.5.4 standen die beiden Dateien hinterher als unverbuchte
+    # Änderung im Arbeitsverzeichnis; aufgefallen ist es nur, weil
+    # jemand hinterher `git status` gelesen hat. Das Skript weiß es
+    # besser als der Mensch - also sagt es das Nötige selbst.
+    print("\nUnd nicht vergessen, hier im Repository:")
+    print("  git add verpacken/aur/PKGBUILD verpacken/aur/.SRCINFO && \\")
+    print(f"    git commit -m 'AUR-Paket auf {fassung}' && git push")
     return 0
 
 
