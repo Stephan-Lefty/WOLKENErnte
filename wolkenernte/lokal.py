@@ -55,7 +55,16 @@ _EXIF_ZEIT = (36867, 36868, 306)
 class Ordner:
     """Ein Verzeichnisbaum voller Bilder."""
 
-    def __init__(self, wurzel: Path) -> None:
+    def __init__(self, wurzel: Path, *, nur: set[Path] | None = None) -> None:
+        """``nur`` beschränkt die Quelle auf bestimmte Dateien.
+
+        **Gebraucht für das Handy.** Dort soll nicht der ganze Baum
+        geerntet werden – Androids Zwischenspeicher liegt mitten darin,
+        und was überhaupt neu ist, steht schon fest. Ein erster Anlauf
+        übergab stattdessen die einzelnen Dateien an ``ernten``; das
+        scheiterte an »ist kein Ordner«, weil ``ernten`` Quellen
+        erwartet und keine Dateiliste.
+        """
         if not wurzel.is_dir():
             raise TakeoutFehler(f"{wurzel} ist kein Ordner.")
         self.wurzel = wurzel
@@ -63,6 +72,8 @@ class Ordner:
 
         for pfad in sorted(wurzel.rglob("*")):
             if not pfad.is_file():
+                continue
+            if nur is not None and pfad not in nur:
                 continue
             try:
                 groesse = pfad.stat().st_size

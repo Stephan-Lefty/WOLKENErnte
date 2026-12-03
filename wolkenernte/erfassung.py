@@ -119,6 +119,10 @@ def quellenname(angabe: str | Path) -> str:
     kam. Nach dem Aufräumen ist die Cloud leer, und dann ist dieser
     Eintrag das Einzige, was davon übrig ist.
     """
+    if not isinstance(angabe, (str, Path)):
+        # Eine fertig gebaute Quelle – etwa ein Handy. Sie bringt
+        # ihren Namen selbst mit; `Path(objekt)` wäre ein TypeError.
+        return getattr(angabe, "art", None) or angabe.__class__.__name__
     return str(angabe) if ist_wolke(str(angabe)) else Path(angabe).name
 
 

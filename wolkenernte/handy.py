@@ -453,9 +453,38 @@ def bericht(archiv: Path, *, holen: bool = False) -> int:
             print("\n  Nichts zu holen – das Archiv ist vollständig.")
             continue
 
+        # **Eine Quelle, keine Dateiliste.** `ernten` erwartet Ordner,
+        # ZIPs oder Wolkenzugänge; 388 einzelne Pfade endeten in »ist
+        # kein Ordner«, und zwar wortlos mitten im Lauf. Der Ordner
+        # wird auf die Auswahl beschränkt - so bleibt Androids
+        # Zwischenspeicher draußen, auch wenn er im selben Baum liegt.
         from .ernten import ernten_mit_bilanz
+        from .lokal import Ordner
+
         print(f"\n  {len(zu_holen)} Dateien werden geholt …")
-        bilanz = ernten_mit_bilanz(archiv, zu_holen)
+        quelle = Ordner(geraet.pfad, nur=set(zu_holen))
+        quelle.art = geraet.name
+        bilanz = ernten_mit_bilanz(archiv, [quelle])
         print(f"  {bilanz}")
+
+        # **Holen allein genügt nicht.** Ohne `erfassen` stehen die
+        # Bilder auf der Platte, aber in keiner Datenbankzeile – in
+        # der Oberfläche gibt es sie dann nicht. Am 03.12.2026 genau
+        # so erlebt: 387 Dateien geholt, Datenbank unverändert bei
+        # 15.191. Beim Takeout war derselbe Schritt schon einmal
+        # vergessen worden.
+        #
+        # Die Schlagwörter aus Datum, Name und Maßen kommen mit; sie
+        # kosten für ein paar hundert Bilder Sekunden und brauchen
+        # kein Fremdpaket. Die Bilderkennung bleibt ein eigener,
+        # ausdrücklicher Schritt.
+        from .erfassung import erfassen
+        from .verschlagworten import verschlagworten
+
+        print("\n  Orte, Titel und Alben erfassen …")
+        erfassen(archiv, [quelle])
+        print("  Schlagwörter aus Datum und Namen …")
+        verschlagworten(archiv, mit_bilderkennung=False)
+
         print(f"\n  Auf dem Handy wurde nichts gelöscht.")
     return 0

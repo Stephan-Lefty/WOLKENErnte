@@ -61,6 +61,11 @@ def quelle_oeffnen(angabe: str | Path, dienst=None, *,
     keine Wolke öffnen. ``mit_unterordnern`` gilt nur für Wolken – bei
     einem Ordner auf der Platte gibt es die Frage nicht.
     """
+    # **Eine fertig gebaute Quelle wird durchgereicht.** Das Handy
+    # baut sich seine selbst, weil es nur eine Auswahl ernten will.
+    if not isinstance(angabe, (str, Path)):
+        return angabe, getattr(angabe, "art", "vorbereitete Quelle")
+
     if isinstance(angabe, str) and ist_wolke(angabe):
         if dienst is None:
             raise TakeoutFehler(
