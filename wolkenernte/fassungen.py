@@ -42,6 +42,33 @@ from pathlib import Path
 SPIELRAUM = 0.01
 
 
+#: Wie viel größer die bessere Datei mindestens sein muss, wenn die
+#: Pixelzahl gleich ist.
+#:
+#: **Ohne diese Grenze entscheidet Rauschen.** Im Probelauf am
+#: 03.12.2026 standen Paare wie »4618×3464 2,93 MB gegen 4618×3464
+#: 2,93 MB« zur Wegräumung an – ein paar Byte Unterschied, erzeugt von
+#: einem anderen JPEG-Kodierer oder einem Metadatenfeld. Die echten
+#: Fälle liegen weit darüber: Googles Sparfassungen waren 37 % und
+#: 143 % kleiner als das Original.
+MINDESTVORSPRUNG = 0.10
+
+#: Namensteile, die eine **absichtliche Bearbeitung** verraten.
+#:
+#: Google hängt sie an, wenn jemand ein Bild in Google Fotos bearbeitet
+#: hat. Für den Fingerabdruck sieht die Bearbeitung aus wie dasselbe
+#: Bild – sie ist aber eine eigene Entscheidung, genau wie ein
+#: Zuschnitt. Am Testbestand hätte das Wegräumen sonst Filterfassungen
+#: zugunsten der Originale verworfen.
+BEARBEITUNGSSPUREN = ("-bearbeitet", "-edited", "-effects", "-edit")
+
+
+def ist_bearbeitet(pfad: str) -> bool:
+    """Ob der Name eine absichtliche Bearbeitung verrät."""
+    name = Path(pfad).name.lower()
+    return any(spur in name for spur in BEARBEITUNGSSPUREN)
+
+
 class Urteil(Enum):
     """Was über zwei Fassungen zu sagen ist."""
 
@@ -124,9 +151,11 @@ def vergleichen(links: Fassung, rechts: Fassung) -> Urteil:
         return Urteil.LINKS if links.pixel > rechts.pixel else Urteil.RECHTS
 
     # Gleiche Pixelzahl, verschiedene Dateigröße: Eine der beiden wurde
-    # nachträglich zusammengedrückt. Die größere ist das Original.
-    if links.bytes == rechts.bytes:
-        return Urteil.GLEICH
+    # nachträglich zusammengedrückt. Die größere ist das Original –
+    # **aber nur bei deutlichem Vorsprung**, sonst entscheidet Rauschen.
+    groesser, kleiner = sorted((links.bytes, rechts.bytes))[::-1]
+    if not kleiner or (groesser - kleiner) / kleiner < MINDESTVORSPRUNG:
+        return Urteil.GLEICH if groesser == kleiner else Urteil.UNKLAR
     return Urteil.LINKS if links.bytes > rechts.bytes else Urteil.RECHTS
 
 
@@ -139,7 +168,11 @@ def in_worten(urteil: Urteil, links: Fassung, rechts: Fassung) -> str:
     if urteil is Urteil.GLEICH:
         return f"{masse} – dieselbe Datei"
     if urteil is Urteil.UNKLAR:
-        return f"{masse} – ohne Maße nicht zu entscheiden"
+        grund = ("ohne Maße nicht zu entscheiden"
+                 if not links.pixel or not rechts.pixel
+                 else "der Größenunterschied ist zu gering, um etwas zu "
+                      "bedeuten")
+        return f"{masse} – {grund}"
     besser, schlechter = ((links, rechts) if urteil is Urteil.LINKS
                           else (rechts, links))
     grund = ("mehr Pixel" if besser.pixel > schlechter.pixel

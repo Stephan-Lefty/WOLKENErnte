@@ -139,3 +139,71 @@ class DerGrundStehtDabei(unittest.TestCase):
         links, rechts = _f(4000, 3000, 1.0), _f(2000, 1500, 1.0)
         text = in_worten(vergleichen(links, rechts), links, rechts)
         self.assertIn("mehr Pixel", text)
+
+
+class KnapperVorsprungEntscheidetNichts(unittest.TestCase):
+    """**Sonst entscheidet Rauschen über eine Datei.**
+
+    Im Probelauf am 03.12.2026 standen Paare wie »4618×3464 2,93 MB
+    gegen 4618×3464 2,93 MB« zur Wegräumung an – ein paar Byte
+    Unterschied, erzeugt von einem anderen JPEG-Kodierer oder einem
+    Metadatenfeld. Die echten Fälle liegen weit darüber: Googles
+    Sparfassungen waren 37 % und 143 % kleiner.
+    """
+
+    def test_ein_prozent_ist_nichts(self) -> None:
+        self.assertIs(vergleichen(_f(4618, 3464, 2.93), _f(4618, 3464, 2.90)),
+                      Urteil.UNKLAR)
+
+    def test_siebenunddreissig_prozent_sind_etwas(self) -> None:
+        """Der gemessene Google-Fall."""
+        self.assertIs(vergleichen(_f(4096, 3072, 1.27), _f(4096, 3072, 0.93)),
+                      Urteil.LINKS)
+
+    def test_genau_an_der_grenze(self) -> None:
+        from wolkenernte.fassungen import MINDESTVORSPRUNG
+
+        knapp = 1.0 * (1 + MINDESTVORSPRUNG - 0.001)
+        reicht = 1.0 * (1 + MINDESTVORSPRUNG + 0.001)
+        self.assertIs(vergleichen(_f(100, 100, knapp), _f(100, 100, 1.0)),
+                      Urteil.UNKLAR)
+        self.assertIs(vergleichen(_f(100, 100, reicht), _f(100, 100, 1.0)),
+                      Urteil.LINKS)
+
+    def test_mehr_pixel_braucht_keinen_vorsprung(self) -> None:
+        """Die Grenze gilt nur bei gleicher Pixelzahl."""
+        self.assertIs(vergleichen(_f(4000, 3000, 1.0), _f(2000, 1500, 1.0)),
+                      Urteil.LINKS)
+
+    def test_der_grund_nennt_den_knappen_abstand(self) -> None:
+        links, rechts = _f(4618, 3464, 2.93), _f(4618, 3464, 2.90)
+        text = in_worten(vergleichen(links, rechts), links, rechts)
+        self.assertIn("zu gering", text)
+
+
+class EineBearbeitungIstKeineSchlechtereFassung(unittest.TestCase):
+    """»-EFFECTS« und »-bearbeitet« sind eigene Entscheidungen.
+
+    Google hängt sie an, wenn jemand ein Bild in Google Fotos
+    bearbeitet hat. Für den Fingerabdruck sieht die Bearbeitung aus wie
+    dasselbe Bild – wer sie zugunsten des Originals wegräumt, wirft
+    eine Entscheidung des Anwenders weg, genau wie bei einem Zuschnitt.
+    """
+
+    def test_erkannt(self) -> None:
+        from wolkenernte.fassungen import ist_bearbeitet
+
+        for name in ("2022/IMG_20220711_210932-EFFECTS.jpg",
+                     "ohne-datum/IMG_20240811_135831-EFFECTS-bearbeitet.jpg",
+                     "x/foto-edited.jpg", "x/foto-EDIT-2.jpg"):
+            with self.subTest(name=name):
+                self.assertTrue(ist_bearbeitet(name))
+
+    def test_gewoehnliche_namen_nicht(self) -> None:
+        from wolkenernte.fassungen import ist_bearbeitet
+
+        for name in ("2022/IMG_20220711_210932.jpg",
+                     "2022/IMG_20220711_210932-2.jpg",
+                     "x/bearbeitungsstation.jpg"):
+            with self.subTest(name=name):
+                self.assertFalse(ist_bearbeitet(name))

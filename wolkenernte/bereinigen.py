@@ -1,0 +1,288 @@
+"""Schlechtere Fassungen derselben Aufnahme wegräumen.
+
+**Das ist der einzige Ort, an dem WOLKENErnte etwas im Archiv
+anfasst.** Überall sonst gilt: kopieren, nie verschieben, nichts
+löschen ohne Nachweis. Hier wird eine Datei aus dem Bestand genommen –
+und deshalb gelten hier die strengsten Regeln des ganzen Programms.
+
+**Gelöscht wird nichts, es wird abgelegt.** Die schlechtere Fassung
+wandert nach ``.wolkenernte/abgelegt/`` und behält dort ihren Pfad.
+Ein Protokoll hält jeden Zug fest, ``--zurueck`` macht alles
+rückgängig. Wer Platz braucht, leert den Ordner selbst – dann ist es
+seine Entscheidung und nicht unsere.
+
+**Entschieden wird nur, wo es eindeutig ist.** Die Regel steht in
+:mod:`fassungen` und wurde am 03.12.2026 an echten Daten gemessen:
+Anderes Seitenverhältnis heißt anderes Bild (ein Zuschnitt, den jemand
+absichtlich gemacht hat), und ohne Maße – bei Videos – wird gar nicht
+geurteilt. Beides bleibt hier liegen.
+
+**Und gepaart wird über den Fingerabdruck, nicht über den Namen.** Im
+Bestand des Entwicklers sind 157 Dateinamen doppelt vergeben; wer dem
+Namen traut, räumt das falsche Bild weg.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from .bestand import ORT, Bestand
+from .fassungen import (
+    Urteil,
+    fassung_von,
+    in_worten,
+    ist_bearbeitet,
+    vergleichen,
+)
+
+#: Wohin die schlechteren Fassungen wandern.
+ABGELEGT = ".wolkenernte/abgelegt"
+
+#: Wo steht, was weggeräumt wurde.
+PROTOKOLL = ".wolkenernte/bereinigt.jsonl"
+
+
+@dataclass(frozen=True)
+class Vorschlag:
+    """Eine Fassung, die weg könnte – und die, die bleibt."""
+
+    behalten: str
+    ablegen: str
+    grund: str
+
+    def __str__(self) -> str:
+        return f"{self.ablegen}\n      → zugunsten von {self.behalten}\n      {self.grund}"
+
+
+def planen(archiv: Path, *, melden=None) -> tuple[list[Vorschlag], int]:
+    """Was sich wegräumen ließe – ohne irgendetwas anzufassen.
+
+    Gibt die Vorschläge zurück und daneben, wie viele Gruppen
+    insgesamt angesehen wurden. Die Differenz sind die Gruppen, in
+    denen **nicht** entschieden wurde: verschiedene Ausschnitte,
+    Videos, bytegleiche Dateien.
+    """
+    from .doppelgaenger import finden
+
+    # **Nur die sicheren Gruppen.** `finden` stuft selbst ein; bloß
+    # ähnliche Bilder – dasselbe Motiv im Sekundenabstand – sind
+    # verschiedene Aufnahmen und gehören beide ins Archiv.
+    gruppen = finden(archiv, nur_sichere=True)
+    vorschlaege: list[Vorschlag] = []
+
+    for nummer, gruppe in enumerate(gruppen, 1):
+        if melden and (nummer % 25 == 0 or nummer == len(gruppen)):
+            melden(nummer, len(gruppen))
+
+        # **Eine Bearbeitung in der Gruppe sperrt die ganze Gruppe.**
+        # »-EFFECTS«, »-bearbeitet«: Da hat jemand einen Filter
+        # angewandt. Für den Fingerabdruck sieht das aus wie dasselbe
+        # Bild, ist aber eine eigene Entscheidung – wie ein Zuschnitt.
+        # Welche Fassung dann »besser« ist, kann das Programm nicht
+        # wissen, und raten darf es an dieser Stelle nicht.
+        if any(ist_bearbeitet(pfad) for pfad in gruppe):
+            continue
+
+        fassungen = []
+        for pfad in gruppe:
+            datei = archiv / pfad
+            if datei.is_file():
+                fassungen.append((pfad, fassung_von(datei)))
+        if len(fassungen) < 2:
+            continue
+
+        # **Paarweise, und nur wo jedes Paar dasselbe sagt.** Bei drei
+        # Fassungen muss die beste gegen *jede* andere gewinnen; sonst
+        # ist die Gruppe uneinheitlich und bleibt in Ruhe.
+        beste = max(fassungen, key=lambda f: (f[1].pixel, f[1].bytes))
+        einig = True
+        schlechtere = []
+        for pfad, fassung in fassungen:
+            if pfad == beste[0]:
+                continue
+            urteil = vergleichen(beste[1], fassung)
+            if urteil is not Urteil.LINKS:
+                einig = False
+                break
+            schlechtere.append((pfad, fassung))
+        if not einig:
+            continue
+
+        for pfad, fassung in schlechtere:
+            vorschlaege.append(Vorschlag(
+                behalten=beste[0], ablegen=pfad,
+                grund=in_worten(Urteil.LINKS, beste[1], fassung)))
+
+    return vorschlaege, len(gruppen)
+
+
+def _zusammenfuehren(bestand: Bestand, behalten_id: int,
+                     ablegen_id: int) -> None:
+    """Alben, Schlagwörter und Fundorte der abgelegten Zeile retten.
+
+    **Sonst verliert man mit der Datei auch ihre Zuordnungen.** Die
+    schlechtere Fassung kann in einem Album stehen, in dem die bessere
+    nicht steht – etwa weil sie aus einem anderen Takeout stammt. Wer
+    sie wegräumt, ohne das mitzunehmen, räumt stillschweigend ein
+    Album leer.
+    """
+    for tabelle, spalten in (
+            ("bild_album", "bild_id, album_id"),
+            ("fundort", "bild_id, quelle, pfad")):
+        uebrige = spalten.replace("bild_id, ", "")
+        bestand.db.execute(
+            f"INSERT OR IGNORE INTO {tabelle} (bild_id, {uebrige}) "
+            f"SELECT ?, {uebrige} FROM {tabelle} WHERE bild_id = ?",
+            (behalten_id, ablegen_id))
+    bestand.db.execute(
+        "INSERT OR IGNORE INTO bild_schlagwort "
+        "  (bild_id, schlagwort_id, quelle, sicherheit) "
+        "SELECT ?, schlagwort_id, quelle, sicherheit "
+        "FROM bild_schlagwort WHERE bild_id = ?",
+        (behalten_id, ablegen_id))
+
+
+def ausfuehren(archiv: Path, vorschlaege: list[Vorschlag]) -> tuple[int, list[str]]:
+    """Die Vorschläge umsetzen: verschieben, zusammenführen, protokollieren.
+
+    Jeder Zug wird **einzeln** protokolliert, und zwar bevor die
+    Datenbankzeile fällt. Bricht der Lauf mittendrin ab, lässt sich
+    alles bis dahin mit :func:`zurueck` zurückholen.
+    """
+    if not vorschlaege:
+        return 0, []
+
+    papierkorb = archiv / ABGELEGT
+    papierkorb.mkdir(parents=True, exist_ok=True)
+    protokoll = archiv / PROTOKOLL
+    lauf = datetime.now().isoformat(timespec="seconds")
+
+    getan, misslungen = 0, []
+    with Bestand(archiv) as bestand, protokoll.open("a", encoding="utf-8") as mit:
+        nach_pfad = bestand.kennungen_nach_pfad()
+        for vorschlag in vorschlaege:
+            quelle = archiv / vorschlag.ablegen
+            ziel = papierkorb / vorschlag.ablegen
+            if not quelle.is_file():
+                misslungen.append(f"{vorschlag.ablegen}: nicht mehr da")
+                continue
+            try:
+                ziel.parent.mkdir(parents=True, exist_ok=True)
+                mit.write(json.dumps({
+                    "lauf": lauf, "abgelegt": vorschlag.ablegen,
+                    "behalten": vorschlag.behalten,
+                    "grund": vorschlag.grund,
+                }, ensure_ascii=False) + "\n")
+                mit.flush()
+                shutil.move(str(quelle), str(ziel))
+            except OSError as fehler:
+                misslungen.append(f"{vorschlag.ablegen}: {fehler}")
+                continue
+
+            behalten_id = nach_pfad.get(vorschlag.behalten)
+            ablegen_id = nach_pfad.get(vorschlag.ablegen)
+            if behalten_id and ablegen_id:
+                _zusammenfuehren(bestand, behalten_id, ablegen_id)
+                bestand.db.execute("DELETE FROM bild WHERE id = ?",
+                                   (ablegen_id,))
+            getan += 1
+        bestand.sichern()
+    return getan, misslungen
+
+
+def zurueck(archiv: Path) -> tuple[int, list[str]]:
+    """Alles zurückholen, was abgelegt wurde.
+
+    Die Datenbankzeilen kommen dabei **nicht** von selbst wieder – ein
+    ``erfassen`` oder ``wolkenernte bestand`` trägt sie nach. Die
+    Dateien sind das Unersetzliche, und die stehen danach wieder an
+    ihrem Platz.
+    """
+    protokoll = archiv / PROTOKOLL
+    if not protokoll.exists():
+        return 0, ["Es gibt kein Protokoll – hier wurde nichts abgelegt."]
+
+    zurueckgeholt, misslungen = 0, []
+    zeilen = [json.loads(z) for z in
+              protokoll.read_text("utf-8").splitlines() if z.strip()]
+    for eintrag in reversed(zeilen):
+        quelle = archiv / ABGELEGT / eintrag["abgelegt"]
+        ziel = archiv / eintrag["abgelegt"]
+        if not quelle.is_file():
+            continue
+        if ziel.exists():
+            misslungen.append(f"{eintrag['abgelegt']}: Platz schon belegt")
+            continue
+        try:
+            ziel.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(quelle), str(ziel))
+            zurueckgeholt += 1
+        except OSError as fehler:
+            misslungen.append(f"{eintrag['abgelegt']}: {fehler}")
+    if zurueckgeholt:
+        protokoll.rename(protokoll.with_suffix(".jsonl.zurueckgenommen"))
+    return zurueckgeholt, misslungen
+
+
+def bericht(archiv: Path, *, wirklich: bool = False,
+            rueckgaengig: bool = False) -> int:
+    """Der Befehl ``wolkenernte fassungen``."""
+    from .bestandsliste import umfang
+
+    if rueckgaengig:
+        zahl, fehler = zurueck(archiv)
+        print(f"{zahl} Dateien zurückgeholt.")
+        for zeile in fehler[:10]:
+            print(f"  {zeile}")
+        if zahl:
+            print("\nDie Datenbankzeilen kommen damit nicht zurück – "
+                  "ein »wolkenernte erfassen« trägt sie nach.")
+        return 0
+
+    if not (archiv / ORT).exists():
+        print(f"{archiv} hat keine Datenbank – erst erfassen.")
+        return 1
+
+    print(f"Mehrfache Fassungen in {archiv}")
+    if not wirklich:
+        print("Probelauf – es wird nichts verschoben. "
+              "Mit --wirklich ablegen.")
+
+    def melden(nummer: int, gesamt: int) -> None:
+        print(f"  {nummer}/{gesamt} Gruppen angesehen", end="\r", flush=True)
+
+    vorschlaege, gruppen = planen(archiv, melden=melden)
+    print(" " * 44, end="\r")
+    print(f"  {gruppen} Gruppen derselben Aufnahme")
+    print(f"  {len(vorschlaege)} Fassungen könnten weg")
+
+    if not vorschlaege:
+        print("\nNichts eindeutig Schlechteres gefunden.")
+        return 0
+
+    frei = sum((archiv / v.ablegen).stat().st_size
+               for v in vorschlaege if (archiv / v.ablegen).is_file())
+    print(f"  {umfang(frei)} würden frei")
+
+    print("\n  Zum Beispiel:")
+    for vorschlag in vorschlaege[:5]:
+        print(f"    {vorschlag}")
+
+    if not wirklich:
+        print(f"\nNichts geändert. Mit --wirklich ablegen "
+              f"(nach {ABGELEGT}, rückholbar mit --zurueck).")
+        return 0
+
+    getan, misslungen = ausfuehren(archiv, vorschlaege)
+    print(f"\n  {getan} Fassungen nach {ABGELEGT} gelegt.")
+    if misslungen:
+        print(f"  {len(misslungen)} nicht:")
+        for zeile in misslungen[:8]:
+            print(f"    {zeile}")
+    print(f"  Gelöscht wurde nichts. »--zurueck« holt alles zurück; "
+          f"wer Platz braucht, leert {ABGELEGT} selbst.")
+    return 0

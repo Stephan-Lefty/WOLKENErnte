@@ -1,0 +1,243 @@
+"""Schlechtere Fassungen wegräumen – der einzige Eingriff ins Archiv.
+
+Überall sonst gilt: kopieren, nie verschieben, nichts löschen ohne
+Nachweis. Hier wird eine Datei aus dem Bestand genommen, und deshalb
+prüfen diese Tests vor allem, **was nicht passieren darf**.
+"""
+
+from __future__ import annotations
+
+import io
+import shutil
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from wolkenernte.bereinigen import (
+    ABGELEGT,
+    PROTOKOLL,
+    Vorschlag,
+    ausfuehren,
+    planen,
+    zurueck,
+)
+from wolkenernte.bestand import Bestand
+
+try:
+    from PIL import Image
+    HAT_PILLOW = True
+except ImportError:
+    HAT_PILLOW = False
+
+
+def _foto(muster: int, breite: int = 320, hoehe: int = 240,
+          guete: int = 90) -> bytes:
+    """Wie ein Foto: weiche Verläufe, keine feinen Muster.
+
+    Ein Schachbrett wäre maximal empfindlich für JPEG-Artefakte und
+    ergäbe für dieselbe Aufnahme in zwei Güten verschiedene
+    Fingerabdrücke – diese Falle ist in diesem Projekt schon
+    zugeschnappt.
+    """
+    bild = Image.new("RGB", (breite, hoehe))
+    pixel = bild.load()
+    for x in range(breite):
+        for y in range(hoehe):
+            himmel = int(200 - 120 * y / hoehe)
+            oben = y < hoehe * 0.45
+            rot = himmel if oben else int(60 + 90 * (x / breite))
+            gruen = (int(himmel * 0.9) if oben
+                     else int(100 + 60 * (y / hoehe)))
+            blau = 230 if oben else int(40 + 30 * muster)
+            if muster and (x // (breite // 3)) == muster % 3 and y > hoehe * .5:
+                rot, gruen, blau = 230, 220, 200
+            pixel[x, y] = (min(rot, 255), min(gruen, 255), min(blau, 255))
+    puffer = io.BytesIO()
+    bild.save(puffer, "JPEG", quality=guete)
+    return puffer.getvalue()
+
+
+@unittest.skipUnless(HAT_PILLOW, "ohne Pillow")
+class EinArchivMitZweiFassungen(unittest.TestCase):
+    def setUp(self) -> None:
+        self.archiv = Path(tempfile.mkdtemp(prefix="we-bereinigen-"))
+        self.gut = "2024/2024-05/IMG_20240508_081232.jpg"
+        self.schlecht = "2024/2024-05/IMG_20240508_081232-2.jpg"
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.archiv, ignore_errors=True)
+
+    def _anlegen(self, pfad: str, daten: bytes, nummer: int) -> int:
+        datei = self.archiv / pfad
+        datei.parent.mkdir(parents=True, exist_ok=True)
+        datei.write_bytes(daten)
+        with Bestand(self.archiv) as bestand:
+            kennung = bestand.bild_merken(len(daten), nummer, pfad=pfad)
+            bestand.sichern()
+        return kennung
+
+    def _paar(self) -> tuple[int, int]:
+        gut = self._anlegen(self.gut, _foto(1, guete=95), 101)
+        schlecht = self._anlegen(self.schlecht, _foto(1, guete=25), 102)
+        with Bestand(self.archiv) as bestand:
+            from wolkenernte.aehnlich import fingerabdruck
+
+            for kennung, pfad in ((gut, self.gut), (schlecht, self.schlecht)):
+                bestand.fingerabdruck_merken(
+                    kennung, fingerabdruck(self.archiv / pfad))
+            bestand.sichern()
+        return gut, schlecht
+
+    # -- Planen ------------------------------------------------------------
+
+    def test_die_schlechtere_wird_vorgeschlagen(self) -> None:
+        self._paar()
+        vorschlaege, gruppen = planen(self.archiv)
+        self.assertEqual(gruppen, 1)
+        self.assertEqual(len(vorschlaege), 1)
+        self.assertEqual(vorschlaege[0].ablegen, self.schlecht)
+        self.assertEqual(vorschlaege[0].behalten, self.gut)
+
+    def test_eine_bearbeitung_sperrt_die_gruppe(self) -> None:
+        """»-bearbeitet« ist eine Entscheidung, keine schlechtere Fassung."""
+        gut = self._anlegen("2024/a.jpg", _foto(1, guete=95), 201)
+        schlecht = self._anlegen("2024/a-bearbeitet.jpg",
+                                 _foto(1, guete=25), 202)
+        with Bestand(self.archiv) as bestand:
+            from wolkenernte.aehnlich import fingerabdruck
+
+            for kennung, pfad in ((gut, "2024/a.jpg"),
+                                  (schlecht, "2024/a-bearbeitet.jpg")):
+                bestand.fingerabdruck_merken(
+                    kennung, fingerabdruck(self.archiv / pfad))
+            bestand.sichern()
+        vorschlaege, gruppen = planen(self.archiv)
+        self.assertEqual(gruppen, 1, "die Gruppe wurde nicht gefunden")
+        self.assertEqual(vorschlaege, [],
+                         "eine Bearbeitung wurde zum Wegräumen vorgeschlagen")
+
+    # -- Ausführen ---------------------------------------------------------
+
+    def test_abgelegt_statt_geloescht(self) -> None:
+        """**Der Kern.** Die Datei muss hinterher noch existieren."""
+        self._paar()
+        vorschlaege, _ = planen(self.archiv)
+        getan, misslungen = ausfuehren(self.archiv, vorschlaege)
+
+        self.assertEqual(getan, 1)
+        self.assertEqual(misslungen, [])
+        self.assertFalse((self.archiv / self.schlecht).exists())
+        self.assertTrue((self.archiv / ABGELEGT / self.schlecht).is_file(),
+                        "die Datei ist wirklich weg statt abgelegt")
+        self.assertTrue((self.archiv / self.gut).is_file(),
+                        "die bessere Fassung wurde angetastet")
+
+    def test_das_protokoll_nennt_beide_seiten(self) -> None:
+        import json
+
+        self._paar()
+        ausfuehren(self.archiv, planen(self.archiv)[0])
+        zeilen = [json.loads(z) for z in
+                  (self.archiv / PROTOKOLL).read_text("utf-8").splitlines()]
+        self.assertEqual(len(zeilen), 1)
+        self.assertEqual(zeilen[0]["abgelegt"], self.schlecht)
+        self.assertEqual(zeilen[0]["behalten"], self.gut)
+        self.assertIn("zusammengedrückt", zeilen[0]["grund"])
+
+    def test_alben_und_schlagwoerter_werden_gerettet(self) -> None:
+        """**Sonst räumt man stillschweigend ein Album leer.**
+
+        Die schlechtere Fassung kann in einem Album stehen, in dem die
+        bessere nicht steht – etwa weil sie aus einem anderen Takeout
+        stammt.
+        """
+        gut, schlecht = self._paar()
+        with Bestand(self.archiv) as bestand:
+            bestand.album_zuordnen(schlecht, "Nordsee 2023")
+            bestand.schlagwort_setzen(schlecht, "Strand", quelle="bild")
+            bestand.fundort_merken(schlecht, "altes-takeout.zip", "a/b.jpg")
+            bestand.sichern()
+
+        ausfuehren(self.archiv, planen(self.archiv)[0])
+
+        db = sqlite3.connect(self.archiv / ".wolkenernte/bestand.db")
+        self.addCleanup(db.close)
+        alben = [n for (n,) in db.execute(
+            "SELECT a.name FROM album a JOIN bild_album ba "
+            "ON ba.album_id = a.id WHERE ba.bild_id = ?", (gut,))]
+        self.assertIn("Nordsee 2023", alben)
+        worte = [n for (n,) in db.execute(
+            "SELECT s.name FROM schlagwort s JOIN bild_schlagwort bs "
+            "ON bs.schlagwort_id = s.id WHERE bs.bild_id = ?", (gut,))]
+        self.assertIn("Strand", worte)
+        quellen = [q for (q,) in db.execute(
+            "SELECT quelle FROM fundort WHERE bild_id = ?", (gut,))]
+        self.assertIn("altes-takeout.zip", quellen)
+
+    def test_die_zeile_der_abgelegten_faellt(self) -> None:
+        gut, schlecht = self._paar()
+        ausfuehren(self.archiv, planen(self.archiv)[0])
+        db = sqlite3.connect(self.archiv / ".wolkenernte/bestand.db")
+        self.addCleanup(db.close)
+        self.assertIsNone(db.execute("SELECT id FROM bild WHERE id = ?",
+                                     (schlecht,)).fetchone())
+        self.assertIsNotNone(db.execute("SELECT id FROM bild WHERE id = ?",
+                                        (gut,)).fetchone())
+
+    def test_eine_fehlende_datei_stoppt_nichts(self) -> None:
+        self._paar()
+        vorschlaege, _ = planen(self.archiv)
+        (self.archiv / self.schlecht).unlink()
+        getan, misslungen = ausfuehren(self.archiv, vorschlaege)
+        self.assertEqual(getan, 0)
+        self.assertEqual(len(misslungen), 1)
+        self.assertIn("nicht mehr da", misslungen[0])
+
+    # -- Zurück ------------------------------------------------------------
+
+    def test_zurueck_holt_alles_an_seinen_platz(self) -> None:
+        self._paar()
+        vorher = (self.archiv / self.schlecht).read_bytes()
+        ausfuehren(self.archiv, planen(self.archiv)[0])
+
+        zahl, fehler = zurueck(self.archiv)
+        self.assertEqual(zahl, 1)
+        self.assertEqual(fehler, [])
+        self.assertTrue((self.archiv / self.schlecht).is_file())
+        self.assertEqual((self.archiv / self.schlecht).read_bytes(), vorher,
+                         "die zurückgeholte Datei hat sich verändert")
+
+    def test_zurueck_ueberschreibt_nichts(self) -> None:
+        """Steht am alten Platz schon etwas, bleibt es stehen."""
+        self._paar()
+        ausfuehren(self.archiv, planen(self.archiv)[0])
+        (self.archiv / self.schlecht).write_bytes(b"etwas anderes")
+
+        zahl, fehler = zurueck(self.archiv)
+        self.assertEqual(zahl, 0)
+        self.assertIn("Platz schon belegt", fehler[0])
+        self.assertEqual((self.archiv / self.schlecht).read_bytes(),
+                         b"etwas anderes")
+
+    def test_ohne_protokoll_sagt_es_das(self) -> None:
+        zahl, fehler = zurueck(self.archiv)
+        self.assertEqual(zahl, 0)
+        self.assertIn("kein Protokoll", fehler[0])
+
+    def test_nichts_zu_tun_ist_kein_fehler(self) -> None:
+        self.assertEqual(ausfuehren(self.archiv, []), (0, []))
+
+
+class OhneArchivKeinAbsturz(unittest.TestCase):
+    def test_leeres_verzeichnis(self) -> None:
+        leer = Path(tempfile.mkdtemp(prefix="we-bereinigen-leer-"))
+        self.addCleanup(shutil.rmtree, leer, ignore_errors=True)
+        self.assertEqual(planen(leer), ([], 0))
+        self.assertEqual(ausfuehren(leer, []), (0, []))
+
+    def test_ein_vorschlag_ist_lesbar(self) -> None:
+        text = str(Vorschlag(behalten="a.jpg", ablegen="b.jpg",
+                             grund="weil"))
+        self.assertIn("b.jpg", text)
+        self.assertIn("zugunsten von a.jpg", text)

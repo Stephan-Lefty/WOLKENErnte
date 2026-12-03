@@ -220,6 +220,16 @@ def main(argv: list[str] | None = None) -> int:
                    help="tatsächlich übernehmen statt nur zu vergleichen")
 
     p = unter.add_parser(
+        "fassungen",
+        help="schlechtere Fassungen derselben Aufnahme wegräumen "
+             "(nach .wolkenernte/abgelegt, nichts wird gelöscht)")
+    p.add_argument("archiv", type=Path)
+    p.add_argument("--wirklich", action="store_true",
+                   help="tatsächlich ablegen statt nur zu zählen")
+    p.add_argument("--zurueck", action="store_true",
+                   help="alles Abgelegte wieder an seinen Platz holen")
+
+    p = unter.add_parser(
         "datum", help="fehlende Aufnahmedaten aus dem Bild nachtragen "
         "(bis 0.5.2 las erfassen nur Googles JSON-Dateien)"
     )
@@ -331,6 +341,11 @@ def main(argv: list[str] | None = None) -> int:
     if werte.befehl == "handy":
         from .handy import bericht as handy_bericht
         return handy_bericht(archiv, holen=werte.holen)
+
+    if werte.befehl == "fassungen":
+        from .bereinigen import bericht as fassungen_bericht
+        return fassungen_bericht(archiv, wirklich=werte.wirklich,
+                                 rueckgaengig=werte.zurueck)
 
     if werte.befehl == "datum":
         from .datum import bericht as datum_bericht
