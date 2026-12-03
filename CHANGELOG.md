@@ -4,7 +4,7 @@
 
 Alle nennenswerten Änderungen an WOLKENErnte. Neueste zuerst.
 
-## Unveröffentlicht
+## 0.5.4 – 2026-12-03
 
 ### Neu
 
@@ -13,9 +13,14 @@ Alle nennenswerten Änderungen an WOLKENErnte. Neueste zuerst.
 ein Probelauf. Angefasst werden **nur Zeilen ohne Datum**; ein vorhandenes ist
 besser begründet, es kam aus den Metadaten der Quelle.
 
-Am eigenen Bestand: 2.137 Bilder ohne Datum, davon tragen **358** eines im
-EXIF – 268 aus dem Import vom Vortag und 90 ältere, die nebenbei mitprofitieren.
-Die übrigen 1.779 tragen auch im Bild keines: Bildschirmfotos und Videos.
+Am eigenen Bestand gelaufen: 2.137 Bilder ohne Datum, **358 nachgetragen** –
+268 aus dem Import vom Vortag und 90 ältere, die nebenbei mitprofitierten. Die
+übrigen 1.779 tragen auch im Bild keines: Bildschirmfotos und Videos. Die
+Gesamtzahl blieb bei 15.191, `integrity_check ok`.
+
+Nebenbei wurde das Archiv dabei sieben Jahre älter, als es wusste: Drei
+Aufnahmen von 2012 und 2015 hatten nie ein Datum. Das ist Zugewinn, kein
+Überschreiben – angefasst wurden ausschließlich leere Spalten.
 
 **Warum ein eigener Befehl.** `erfassen <Archiv> <Archiv>` täte es auch, legte
 dabei aber für jedes Bild einen Fundort unter einer neuen Quelle an und machte
