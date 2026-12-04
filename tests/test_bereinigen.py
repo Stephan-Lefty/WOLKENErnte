@@ -320,3 +320,99 @@ class OhneArchivKeinAbsturz(unittest.TestCase):
                              grund="weil"))
         self.assertIn("b.jpg", text)
         self.assertIn("zugunsten von a.jpg", text)
+
+
+@unittest.skipUnless(HAT_PILLOW, "ohne Pillow")
+class WerWiderspricht(unittest.TestCase):
+    """**Ein Widerspruch muss dauerhaft sein.**
+
+    Wer tausend Entscheidungen durchsieht und bei dreißig
+    widerspricht, soll das nicht beim nächsten Lauf wiederholen müssen.
+    Eine Durchsicht, deren Ergebnis verfällt, ist vergebliche Mühe.
+    """
+
+    def setUp(self) -> None:
+        self.archiv = Path(tempfile.mkdtemp(prefix="we-ausnahme-"))
+        self.gut = "2024/a.jpg"
+        self.schlecht = "2024/a-2.jpg"
+        for pfad, guete, nummer in ((self.gut, 95, 11), (self.schlecht, 25, 12)):
+            datei = self.archiv / pfad
+            datei.parent.mkdir(parents=True, exist_ok=True)
+            datei.write_bytes(_foto(1, guete=guete))
+            with Bestand(self.archiv) as bestand:
+                from wolkenernte.aehnlich import fingerabdruck
+
+                kennung = bestand.bild_merken(
+                    datei.stat().st_size, nummer, pfad=pfad)
+                bestand.fingerabdruck_merken(kennung, fingerabdruck(datei))
+                bestand.sichern()
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.archiv, ignore_errors=True)
+
+    def test_eine_ausnahme_wird_uebergangen(self) -> None:
+        from wolkenernte.bereinigen import ausnahmen_schreiben
+
+        self.assertEqual(len(planen(self.archiv)[0]), 1)
+        ausnahmen_schreiben(self.archiv, {self.schlecht})
+        vorschlaege, gruppen = planen(self.archiv)
+        self.assertEqual(gruppen, 1, "die Gruppe muss weiter gefunden werden")
+        self.assertEqual(vorschlaege, [],
+                         "die ausgenommene Fassung stand wieder zur "
+                         "Wegräumung an")
+
+    def test_lesen_und_schreiben_passen_zusammen(self) -> None:
+        from wolkenernte.bereinigen import (
+            ausnahmen_lesen,
+            ausnahmen_schreiben,
+        )
+
+        self.assertEqual(ausnahmen_lesen(self.archiv), set())
+        ausnahmen_schreiben(self.archiv, {"a/b.jpg", "c/d.jpg"})
+        self.assertEqual(ausnahmen_lesen(self.archiv), {"a/b.jpg", "c/d.jpg"})
+
+    def test_die_liste_ist_lesbar_und_erklaert_sich(self) -> None:
+        """Eine Textdatei, die jeder Editor zeigt – keine Datenbank."""
+        from wolkenernte.bereinigen import AUSGENOMMEN, ausnahmen_schreiben
+
+        ausnahmen_schreiben(self.archiv, {"a/b.jpg"})
+        text = (self.archiv / AUSGENOMMEN).read_text("utf-8")
+        self.assertIn("a/b.jpg", text)
+        self.assertIn("#", text, "ohne Erklärung weiß niemand, was das ist")
+
+    def test_kommentarzeilen_sind_keine_pfade(self) -> None:
+        from wolkenernte.bereinigen import AUSGENOMMEN, ausnahmen_lesen
+
+        datei = self.archiv / AUSGENOMMEN
+        datei.parent.mkdir(parents=True, exist_ok=True)
+        datei.write_text("# ein Hinweis\n\nnur/dieser.jpg\n", "utf-8")
+        self.assertEqual(ausnahmen_lesen(self.archiv), {"nur/dieser.jpg"})
+
+
+class DieKnappstenZuerst(unittest.TestCase):
+    """Wer nach zwanzig Bildern aufhört, soll die heikelsten gesehen haben."""
+
+    def test_der_abstand_misst_die_sicherheit(self) -> None:
+        from wolkenernte.bereinigen import _abstand
+        from wolkenernte.fassungen import Fassung
+
+        knapp = _abstand(Fassung("a", 110, 100, 100),
+                         Fassung("b", 100, 100, 100))
+        deutlich = _abstand(Fassung("a", 300, 100, 100),
+                            Fassung("b", 100, 100, 100))
+        self.assertLess(knapp, deutlich)
+
+    def test_mehr_pixel_zaehlt_vor_der_dateigroesse(self) -> None:
+        from wolkenernte.bereinigen import _abstand
+        from wolkenernte.fassungen import Fassung
+
+        self.assertAlmostEqual(
+            _abstand(Fassung("a", 100, 200, 200), Fassung("b", 100, 100, 100)),
+            3.0)
+
+    def test_null_stuerzt_nicht_ab(self) -> None:
+        from wolkenernte.bereinigen import _abstand
+        from wolkenernte.fassungen import Fassung
+
+        self.assertEqual(
+            _abstand(Fassung("a", 0, 0, 0), Fassung("b", 0, 0, 0)), 0.0)

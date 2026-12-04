@@ -228,6 +228,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="tatsächlich ablegen statt nur zu zählen")
     p.add_argument("--zurueck", action="store_true",
                    help="alles Abgelegte wieder an seinen Platz holen")
+    p.add_argument("--ansehen", action="store_true",
+                   help="die Entscheidungen durchblättern, knappste zuerst "
+                        "(braucht PySide6)")
 
     p = unter.add_parser(
         "datum", help="fehlende Aufnahmedaten aus dem Bild nachtragen "
@@ -345,7 +348,8 @@ def main(argv: list[str] | None = None) -> int:
     if werte.befehl == "fassungen":
         from .bereinigen import bericht as fassungen_bericht
         return fassungen_bericht(archiv, wirklich=werte.wirklich,
-                                 rueckgaengig=werte.zurueck)
+                                 rueckgaengig=werte.zurueck,
+                                 ansehen=werte.ansehen)
 
     if werte.befehl == "datum":
         from .datum import bericht as datum_bericht

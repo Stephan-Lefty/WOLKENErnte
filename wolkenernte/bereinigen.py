@@ -45,6 +45,38 @@ ABGELEGT = ".wolkenernte/abgelegt"
 #: Wo steht, was weggeräumt wurde.
 PROTOKOLL = ".wolkenernte/bereinigt.jsonl"
 
+#: Fassungen, die der Anwender ausdrücklich behalten will.
+#:
+#: **Ein Widerspruch muss dauerhaft sein.** Wer tausend Entscheidungen
+#: durchsieht und bei dreißig widerspricht, soll das nicht beim
+#: nächsten Lauf wiederholen müssen. Eine Durchsicht, deren Ergebnis
+#: verfällt, ist vergebliche Mühe.
+AUSGENOMMEN = ".wolkenernte/nicht-wegraeumen.txt"
+
+
+def ausnahmen_lesen(archiv: Path) -> set[str]:
+    """Welche Fassungen von Hand ausgenommen wurden."""
+    datei = archiv / AUSGENOMMEN
+    if not datei.is_file():
+        return set()
+    return {z.strip() for z in datei.read_text("utf-8").splitlines()
+            if z.strip() and not z.startswith("#")}
+
+
+def ausnahmen_schreiben(archiv: Path, pfade: set[str]) -> None:
+    """Die Ausnahmen festhalten – als lesbare Liste, nicht als Datenbank.
+
+    Eine Textdatei lässt sich mit jedem Editor ansehen und
+    richtigstellen. Das gehört zu einer Entscheidung, die der Anwender
+    gefällt hat und nicht das Programm.
+    """
+    datei = archiv / AUSGENOMMEN
+    datei.parent.mkdir(parents=True, exist_ok=True)
+    datei.write_text(
+        "# Diese Fassungen bleiben im Archiv – von Hand ausgenommen.\n"
+        "# Eine Zeile je Pfad; wer eine Zeile löscht, hebt die Ausnahme auf.\n"
+        + "\n".join(sorted(pfade)) + "\n", "utf-8")
+
 
 @dataclass(frozen=True)
 class Vorschlag:
@@ -53,6 +85,9 @@ class Vorschlag:
     behalten: str
     ablegen: str
     grund: str
+
+    abstand: float = 0.0
+    """Wie deutlich die bessere gewinnt. Klein heißt: knappe Sache."""
 
     def __str__(self) -> str:
         return f"{self.ablegen}\n      → zugunsten von {self.behalten}\n      {self.grund}"
@@ -72,6 +107,7 @@ def planen(archiv: Path, *, melden=None) -> tuple[list[Vorschlag], int]:
     # ähnliche Bilder – dasselbe Motiv im Sekundenabstand – sind
     # verschiedene Aufnahmen und gehören beide ins Archiv.
     gruppen = finden(archiv, nur_sichere=True)
+    ausgenommen = ausnahmen_lesen(archiv)
     vorschlaege: list[Vorschlag] = []
 
     for nummer, gruppe in enumerate(gruppen, 1):
@@ -113,11 +149,31 @@ def planen(archiv: Path, *, melden=None) -> tuple[list[Vorschlag], int]:
             continue
 
         for pfad, fassung in schlechtere:
+            if pfad in ausgenommen:
+                continue
             vorschlaege.append(Vorschlag(
                 behalten=beste[0], ablegen=pfad,
-                grund=in_worten(Urteil.LINKS, beste[1], fassung)))
+                grund=in_worten(Urteil.LINKS, beste[1], fassung),
+                abstand=_abstand(beste[1], fassung)))
 
+    # **Die knappsten zuerst.** Wer nach zwanzig Bildern aufhört, hat
+    # dann die zwanzig heikelsten gesehen und nicht zwanzig beliebige.
+    vorschlaege.sort(key=lambda v: v.abstand)
     return vorschlaege, len(gruppen)
+
+
+def _abstand(besser, schlechter) -> float:
+    """Wie weit die beiden Fassungen auseinanderliegen – 0 heißt knapp.
+
+    Bei verschiedener Pixelzahl zählt deren Verhältnis, sonst das der
+    Dateigrößen. Beides ist dieselbe Frage: Wie sicher ist die
+    Entscheidung?
+    """
+    if besser.pixel != schlechter.pixel and schlechter.pixel:
+        return besser.pixel / schlechter.pixel - 1
+    if not schlechter.bytes:
+        return 0.0
+    return besser.bytes / schlechter.bytes - 1
 
 
 def _zusammenfuehren(bestand: Bestand, behalten_id: int,
@@ -338,7 +394,7 @@ def _notduerftig(bestand: Bestand, archiv: Path, datei: Path,
 
 
 def bericht(archiv: Path, *, wirklich: bool = False,
-            rueckgaengig: bool = False) -> int:
+            rueckgaengig: bool = False, ansehen: bool = False) -> int:
     """Der Befehl ``wolkenernte fassungen``."""
     from .bestandsliste import umfang
 
@@ -377,9 +433,32 @@ def bericht(archiv: Path, *, wirklich: bool = False,
                for v in vorschlaege if (archiv / v.ablegen).is_file())
     print(f"  {umfang(frei)} würden frei")
 
-    print("\n  Zum Beispiel:")
+    ausgenommen = ausnahmen_lesen(archiv)
+    if ausgenommen:
+        print(f"  {len(ausgenommen)} von Hand ausgenommen "
+              f"(stehen in {AUSGENOMMEN})")
+
+    if ansehen:
+        try:
+            from .fenster.fassungen import durchsehen
+        except ImportError:
+            print("\nZum Durchblättern wird PySide6 gebraucht.")
+            return 1
+        from PySide6.QtWidgets import QApplication
+
+        anwendung = QApplication.instance() or QApplication([])
+        zahl = durchsehen(archiv, vorschlaege)
+        del anwendung
+        print(f"\n  {zahl} Fassungen von Hand ausgenommen.")
+        print(f"  Sie stehen in {AUSGENOMMEN} und werden künftig "
+              f"übergangen.")
+        return 0
+
+    print("\n  Die knappsten Fälle (dort ist die Entscheidung am "
+          "unsichersten):")
     for vorschlag in vorschlaege[:5]:
         print(f"    {vorschlag}")
+    print("\n  Zum Durchblättern mit Bildern: --ansehen")
 
     if not wirklich:
         print(f"\nNichts geändert. Mit --wirklich ablegen "
