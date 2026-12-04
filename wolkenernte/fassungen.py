@@ -53,6 +53,21 @@ SPIELRAUM = 0.01
 #: 143 % kleiner als das Original.
 MINDESTVORSPRUNG = 0.10
 
+#: Wie viel mehr Pixel es sein müssen, damit es »mehr Pixel« heißt.
+#:
+#: **Ein Pixel ist keine Auflösung.** Am 04.12.2026 stand 607×1080
+#: gegen 607×1079 zur Wegräumung an – eine Bildzeile Unterschied,
+#: begründet mit »mehr Pixel«. Der Mindestvorsprung oben greift nur bei
+#: *gleicher* Pixelzahl; ein einziges Pixel umging ihn vollständig.
+#:
+#: Die Grenze ist eng gesetzt, weil die Messung es hergibt: Von 1.163
+#: Vorschlägen lag genau **einer** unter 1 %. Die nächsten – 3,8 %,
+#: 4,4 %, 5,2 % – hatten alle nebenbei das Zehnfache an Daten und sind
+#: zweifelsfrei. Unterhalb der Grenze wird nicht etwa gar nicht
+#: entschieden, sondern über die Dateigröße, und dort gilt wieder
+#: ``MINDESTVORSPRUNG``.
+PIXELSPIELRAUM = 0.01
+
 #: Namensteile, die eine **absichtliche Bearbeitung** verraten.
 #:
 #: Google hängt sie an, wenn jemand ein Bild in Google Fotos bearbeitet
@@ -147,7 +162,8 @@ def vergleichen(links: Fassung, rechts: Fassung) -> Urteil:
     if abs(links.seitenverhaeltnis - rechts.seitenverhaeltnis) > SPIELRAUM:
         return Urteil.VERSCHIEDEN
 
-    if links.pixel != rechts.pixel:
+    mehr, weniger = sorted((links.pixel, rechts.pixel))[::-1]
+    if weniger and (mehr - weniger) / weniger > PIXELSPIELRAUM:
         return Urteil.LINKS if links.pixel > rechts.pixel else Urteil.RECHTS
 
     # Gleiche Pixelzahl, verschiedene Dateigröße: Eine der beiden wurde
@@ -175,7 +191,14 @@ def in_worten(urteil: Urteil, links: Fassung, rechts: Fassung) -> str:
         return f"{masse} – {grund}"
     besser, schlechter = ((links, rechts) if urteil is Urteil.LINKS
                           else (rechts, links))
-    grund = ("mehr Pixel" if besser.pixel > schlechter.pixel
-             else "gleiche Pixel, mehr Daten – die andere wurde "
-                  "nachträglich zusammengedrückt")
+    # **Der Grund muss zur Regel passen.** Bei einem Pixelunterschied
+    # unterhalb des Spielraums hat nicht die Pixelzahl entschieden,
+    # sondern die Dateigröße – dann »mehr Pixel« zu schreiben wäre
+    # eine falsche Begründung für eine richtige Entscheidung.
+    mehr, weniger = sorted((besser.pixel, schlechter.pixel))[::-1]
+    ueber_spielraum = weniger and (mehr - weniger) / weniger > PIXELSPIELRAUM
+    grund = ("mehr Pixel"
+             if besser.pixel > schlechter.pixel and ueber_spielraum
+             else "praktisch gleiche Pixel, mehr Daten – die andere "
+                  "wurde nachträglich zusammengedrückt")
     return f"{masse} – {urteil.value} ({grund})"

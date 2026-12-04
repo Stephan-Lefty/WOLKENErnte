@@ -207,3 +207,44 @@ class EineBearbeitungIstKeineSchlechtereFassung(unittest.TestCase):
                      "x/bearbeitungsstation.jpg"):
             with self.subTest(name=name):
                 self.assertFalse(ist_bearbeitet(name))
+
+
+class EinPixelIstKeineAufloesung(unittest.TestCase):
+    """**Am 04.12.2026 am echten Bestand aufgefallen.**
+
+    ``607×1080`` stand gegen ``607×1079`` zur Wegräumung an, begründet
+    mit »mehr Pixel« – eine Bildzeile Unterschied. Der
+    ``MINDESTVORSPRUNG`` greift nur bei *gleicher* Pixelzahl; ein
+    einziges Pixel umging ihn vollständig.
+
+    Sichtbar wurde es erst, als die Vorschläge nach Knappheit sortiert
+    wurden. Unter 1.159 unsortierten Zeilen stand derselbe Fall schon
+    am Vortag und fiel niemandem auf.
+
+    Die Grenze ist eng, weil die Messung es hergibt: Von 1.163
+    Vorschlägen lag genau einer unter 1 %; die nächsten bei 3,8 %,
+    4,4 % und 5,2 % hatten alle nebenbei das Zehnfache an Daten.
+    """
+
+    def test_eine_bildzeile_entscheidet_nicht_ueber_die_pixel(self) -> None:
+        links, rechts = _f(607, 1080, 0.090), _f(607, 1079, 0.080)
+        text = in_worten(vergleichen(links, rechts), links, rechts)
+        self.assertNotIn("mehr Pixel", text)
+        self.assertIn("praktisch gleiche Pixel", text)
+
+    def test_darunter_entscheidet_die_dateigroesse(self) -> None:
+        """Und dort gilt wieder der Mindestvorsprung."""
+        self.assertIs(vergleichen(_f(607, 1080, 0.090), _f(607, 1079, 0.080)),
+                      Urteil.LINKS)
+        self.assertIs(vergleichen(_f(607, 1080, 0.081), _f(607, 1079, 0.080)),
+                      Urteil.UNKLAR)
+
+    def test_vier_prozent_mehr_pixel_zaehlen(self) -> None:
+        """Der gemessene Fall 5432×3056 gegen 5332×3000."""
+        links, rechts = _f(5432, 3056, 10.17), _f(5332, 3000, 0.88)
+        self.assertIs(vergleichen(links, rechts), Urteil.LINKS)
+        self.assertIn("mehr Pixel", in_worten(Urteil.LINKS, links, rechts))
+
+    def test_die_haelfte_der_kantenlaenge_erst_recht(self) -> None:
+        links, rechts = _f(4096, 3072, 2.0), _f(2048, 1536, 1.0)
+        self.assertIn("mehr Pixel", in_worten(Urteil.LINKS, links, rechts))
