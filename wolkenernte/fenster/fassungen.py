@@ -130,6 +130,7 @@ class Durchblaettern(QDialog):
         self.vorschlaege = vorschlaege
         self.stelle = 0
         self.ausnahmen = ausnahmen_lesen(archiv)
+        self.zurueckgeholt = 0
 
         self.setWindowTitle("Fassungen durchsehen – WOLKENErnte")
         self.resize(1000, 640)
@@ -150,6 +151,9 @@ class Durchblaettern(QDialog):
         self.stand = QLabel()
         self.stand.setStyleSheet(f"color: {GRAU_MITTE};")
 
+        self.meldung = QLabel()
+        self.meldung.setStyleSheet(f"color: {BLAU};")
+
         self.zurueck_knopf = QPushButton("← Zurück")
         self.zurueck_knopf.clicked.connect(lambda: self._springen(-1))
         self.weiter_knopf = QPushButton("Weiter →")
@@ -157,12 +161,13 @@ class Durchblaettern(QDialog):
 
         self.behalten_knopf = QPushButton("Doch behalten")
         self.behalten_knopf.setToolTip(
-            "Diese Fassung bleibt im Archiv – jetzt und bei jedem "
-            "weiteren Lauf.")
+            "Holt die Fassung aus dem Papierkorb zurück und nimmt sie "
+            "von künftigen Läufen aus.")
         self.behalten_knopf.clicked.connect(self._doch_behalten)
 
         reihe = QHBoxLayout()
         reihe.addWidget(self.stand)
+        reihe.addWidget(self.meldung)
         reihe.addStretch(1)
         reihe.addWidget(self.behalten_knopf)
         reihe.addWidget(self.zurueck_knopf)
@@ -196,11 +201,33 @@ class Durchblaettern(QDialog):
             self._auffrischen()
 
     def _doch_behalten(self) -> None:
+        """Ausnehmen – und die Datei zurückholen, wenn sie schon weg ist.
+
+        **Beides gehört zusammen.** Ein erster Entwurf schrieb nur die
+        Ausnahme; die Datei blieb im Papierkorb liegen und wäre erst
+        beim nächsten Lauf nicht wieder abgelegt worden. Wer beim
+        Durchsehen widerspricht, meint aber *dieses* Bild, nicht erst
+        das nächste Mal.
+        """
+        from ..bereinigen import ABGELEGT, zurueck
+
         if not self.vorschlaege:
             return
         pfad = self.vorschlaege[self.stelle].ablegen
         self.ausnahmen.add(pfad)
         ausnahmen_schreiben(self.archiv, self.ausnahmen)
+
+        if (self.archiv / ABGELEGT / pfad).is_file():
+            zahl, fehler = zurueck(self.archiv, {pfad})
+            self.zurueckgeholt += zahl
+            if fehler:
+                self.meldung.setText(fehler[0])
+            else:
+                self.meldung.setText(
+                    "zurückgeholt und künftig ausgenommen")
+        else:
+            self.meldung.setText("künftig ausgenommen")
+
         self._auffrischen()
         self._springen(+1)
 
@@ -227,16 +254,18 @@ class Durchblaettern(QDialog):
         self.stand.setText(
             f"{self.stelle + 1} von {len(self.vorschlaege)}"
             f"   ·   {len(self.ausnahmen)} ausgenommen"
-            f"   ·   die knappsten Fälle zuerst")
+            f"   ·   {self.zurueckgeholt} zurückgeholt"
+            f"   ·   die knappsten zuerst")
         self.zurueck_knopf.setEnabled(self.stelle > 0)
         self.weiter_knopf.setEnabled(self.stelle < len(self.vorschlaege) - 1)
 
 
-def durchsehen(archiv: Path, vorschlaege: list, eltern=None) -> int:
-    """Die Ansicht öffnen und zurückgeben, wie viele ausgenommen wurden."""
+def durchsehen(archiv: Path, vorschlaege: list,
+               eltern=None) -> tuple[int, int]:
+    """Die Ansicht öffnen; gibt Ausnahmen und Zurückgeholte zurück."""
     dialog = Durchblaettern(archiv, vorschlaege, eltern)
     dialog.exec()
-    return len(dialog.ausnahmen)
+    return len(dialog.ausnahmen), dialog.zurueckgeholt
 
 
 __all__ = ["AUSGENOMMEN", "Durchblaettern", "Seite", "durchsehen"]

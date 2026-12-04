@@ -489,3 +489,114 @@ class DerFingerabdruckGehoertZurZeile(unittest.TestCase):
             "SELECT fingerabdruck FROM bild WHERE pfad = ?",
             (self.schlecht,)).fetchone()
         self.assertIsNotNone(abdruck)
+
+
+@unittest.skipUnless(HAT_PILLOW, "ohne Pillow")
+class EinzelnZurueckholen(unittest.TestCase):
+    """Wer bei dreißig von tausend widerspricht, will dreißig zurück.
+
+    **Nicht alles.** Sonst müsste er hinterher erneut aufräumen und
+    käme wieder an denselben tausend Entscheidungen vorbei.
+    """
+
+    def setUp(self) -> None:
+        self.archiv = Path(tempfile.mkdtemp(prefix="we-einzeln-"))
+        self.paare = []
+        # **Muster 1 bis 3, nicht 0 bis 2.** `_foto(0)` hat keinen
+        # hellen Block und ist zu gleichförmig: Sein Fingerabdruck
+        # gilt als nicht aussagekräftig, das Paar bildet keine Gruppe,
+        # und der Test scheiterte an seinem eigenen Aufbau.
+        for nummer in range(1, 4):
+            gut = f"2024/b{nummer}.jpg"
+            schlecht = f"2024/b{nummer}-2.jpg"
+            for pfad, guete, kennzahl in ((gut, 95, 40 + nummer * 2),
+                                          (schlecht, 25, 41 + nummer * 2)):
+                datei = self.archiv / pfad
+                datei.parent.mkdir(parents=True, exist_ok=True)
+                datei.write_bytes(_foto(nummer, guete=guete))
+                with Bestand(self.archiv) as bestand:
+                    from wolkenernte.aehnlich import fingerabdruck
+
+                    kennung = bestand.bild_merken(
+                        datei.stat().st_size, kennzahl, pfad=pfad)
+                    bestand.fingerabdruck_merken(kennung, fingerabdruck(datei))
+                    bestand.sichern()
+            self.paare.append((gut, schlecht))
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.archiv, ignore_errors=True)
+
+    def _aufraeumen(self) -> None:
+        vorschlaege, _ = planen(self.archiv)
+        self.assertEqual(len(vorschlaege), 3, "Aufbau stimmt nicht")
+        ausfuehren(self.archiv, vorschlaege)
+
+    def test_nur_die_genannte_kommt_zurueck(self) -> None:
+        self._aufraeumen()
+        einer = self.paare[0][1]
+        zahl, fehler = zurueck(self.archiv, {einer})
+        self.assertEqual(zahl, 1)
+        self.assertEqual(fehler, [])
+        self.assertTrue((self.archiv / einer).is_file())
+        for _, schlecht in self.paare[1:]:
+            self.assertFalse((self.archiv / schlecht).exists(),
+                             "zu viel zurückgeholt")
+
+    def test_der_rest_bleibt_im_protokoll(self) -> None:
+        """**Sonst läge der Papierkorb ohne Protokoll da.**
+
+        Der erste Entwurf benannte das ganze Protokoll um, sobald
+        irgendetwas zurückkam – beim Zurückholen einer einzelnen Datei
+        hätte das den Rest der Einträge mitgenommen.
+        """
+        import json
+
+        self._aufraeumen()
+        zurueck(self.archiv, {self.paare[0][1]})
+        rest = [json.loads(z) for z in
+                (self.archiv / PROTOKOLL).read_text("utf-8").splitlines()
+                if z.strip()]
+        self.assertEqual(len(rest), 2)
+        self.assertNotIn(self.paare[0][1], {e["abgelegt"] for e in rest})
+
+    def test_das_zurueckgeholte_wird_festgehalten(self) -> None:
+        import json
+
+        self._aufraeumen()
+        zurueck(self.archiv, {self.paare[0][1]})
+        beiseite = self.archiv / ".wolkenernte/bereinigt-zurueckgeholt.jsonl"
+        self.assertTrue(beiseite.is_file(),
+                        "es muss nachvollziehbar bleiben, was zurückkam")
+        zeilen = [json.loads(z) for z in
+                  beiseite.read_text("utf-8").splitlines() if z.strip()]
+        self.assertEqual([e["abgelegt"] for e in zeilen], [self.paare[0][1]])
+
+    def test_die_zeile_kommt_auch_einzeln_mit(self) -> None:
+        self._aufraeumen()
+        einer = self.paare[0][1]
+        zurueck(self.archiv, {einer})
+        db = sqlite3.connect(self.archiv / ".wolkenernte/bestand.db")
+        self.addCleanup(db.close)
+        self.assertIsNotNone(
+            db.execute("SELECT id FROM bild WHERE pfad = ?",
+                       (einer,)).fetchone())
+
+    def test_am_ende_verschwindet_das_protokoll(self) -> None:
+        """Wenn nichts mehr abgelegt ist, hat es seinen Zweck erfüllt."""
+        self._aufraeumen()
+        for _, schlecht in self.paare:
+            zurueck(self.archiv, {schlecht})
+        self.assertFalse((self.archiv / PROTOKOLL).exists())
+
+    def test_ohne_nur_kommt_weiterhin_alles(self) -> None:
+        self._aufraeumen()
+        zahl, _ = zurueck(self.archiv)
+        self.assertEqual(zahl, 3)
+        self.assertFalse((self.archiv / PROTOKOLL).exists())
+
+    def test_ein_unbekannter_pfad_holt_nichts(self) -> None:
+        self._aufraeumen()
+        zahl, _ = zurueck(self.archiv, {"gibt/es/nicht.jpg"})
+        self.assertEqual(zahl, 0)
+        self.assertTrue((self.archiv / PROTOKOLL).is_file(),
+                        "das Protokoll wurde grundlos angefasst")

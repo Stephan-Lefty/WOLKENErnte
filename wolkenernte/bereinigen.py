@@ -310,24 +310,34 @@ def ausfuehren(archiv: Path, vorschlaege: list[Vorschlag]) -> tuple[int, list[st
     return getan, misslungen
 
 
-def zurueck(archiv: Path) -> tuple[int, list[str]]:
-    """Alles zurückholen, was abgelegt wurde.
+def zurueck(archiv: Path, nur: set[str] | None = None
+            ) -> tuple[int, list[str]]:
+    """Zurückholen, was abgelegt wurde – alles oder nur Bestimmtes.
 
-    Die Datenbankzeilen kommen dabei **nicht** von selbst wieder – ein
-    ``erfassen`` oder ``wolkenernte bestand`` trägt sie nach. Die
-    Dateien sind das Unersetzliche, und die stehen danach wieder an
-    ihrem Platz.
+    ``nur`` nennt die Pfade, die zurück sollen. **Dafür gibt es einen
+    praktischen Grund:** Wer tausend Entscheidungen durchblättert und
+    bei dreißig widerspricht, will diese dreißig zurück – und nicht
+    alles, nur um dann wieder von vorn aufzuräumen. Ohne ``nur`` gilt
+    weiterhin: alles.
+
+    Zurückgeholte Einträge verschwinden aus dem Protokoll und wandern
+    in ``…-zurueckgeholt.jsonl``. So bleibt nachvollziehbar, was
+    rückgängig gemacht wurde, und ein späteres ``--zurueck`` versucht
+    es nicht erneut.
     """
     protokoll = archiv / PROTOKOLL
     if not protokoll.exists():
         return 0, ["Es gibt kein Protokoll – hier wurde nichts abgelegt."]
 
     zurueckgeholt, misslungen = 0, []
+    geschafft: list[dict] = []
     zeilen = [json.loads(z) for z in
               protokoll.read_text("utf-8").splitlines() if z.strip()]
 
     with Bestand(archiv) as bestand:
         for eintrag in reversed(zeilen):
+            if nur is not None and eintrag["abgelegt"] not in nur:
+                continue
             quelle = archiv / ABGELEGT / eintrag["abgelegt"]
             ziel = archiv / eintrag["abgelegt"]
             if not quelle.is_file():
@@ -350,12 +360,41 @@ def zurueck(archiv: Path) -> tuple[int, list[str]]:
                                   eintrag.get("behalten")):
                 misslungen.append(
                     f"{eintrag['abgelegt']}: Datei zurück, Zeile nicht")
+            geschafft.append(eintrag)
             zurueckgeholt += 1
         bestand.sichern()
 
     if zurueckgeholt:
-        protokoll.rename(protokoll.with_suffix(".jsonl.zurueckgenommen"))
+        _protokoll_fortschreiben(archiv, zeilen, geschafft)
     return zurueckgeholt, misslungen
+
+
+def _protokoll_fortschreiben(archiv: Path, alle: list[dict],
+                             geholt: list[dict]) -> None:
+    """Das Zurückgeholte aus dem Protokoll nehmen und beiseitelegen.
+
+    **Zwei Dateien statt einer Umbenennung.** Der erste Entwurf
+    benannte das ganze Protokoll um, sobald irgendetwas zurückkam –
+    beim Zurückholen einzelner Dateien hätte das den Rest der
+    Einträge mitgenommen, und der Papierkorb wäre voller Dateien
+    ohne Protokoll gewesen.
+    """
+    protokoll = archiv / PROTOKOLL
+    geholte_pfade = {e["abgelegt"] for e in geholt}
+    rest = [e for e in alle if e["abgelegt"] not in geholte_pfade]
+
+    beiseite = protokoll.with_name(protokoll.stem + "-zurueckgeholt.jsonl")
+    with beiseite.open("a", encoding="utf-8") as mit:
+        for eintrag in geholt:
+            mit.write(json.dumps(eintrag, ensure_ascii=False) + "\n")
+
+    if rest:
+        protokoll.write_text(
+            "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in rest),
+            "utf-8")
+    else:
+        # Nichts mehr abgelegt – das Protokoll hat seinen Zweck erfüllt.
+        protokoll.unlink()
 
 
 def _notduerftig(bestand: Bestand, archiv: Path, datei: Path,
@@ -463,11 +502,12 @@ def bericht(archiv: Path, *, wirklich: bool = False,
         from PySide6.QtWidgets import QApplication
 
         anwendung = QApplication.instance() or QApplication([])
-        zahl = durchsehen(archiv, vorschlaege)
+        zahl, geholt = durchsehen(archiv, vorschlaege)
         del anwendung
-        print(f"\n  {zahl} Fassungen von Hand ausgenommen.")
-        print(f"  Sie stehen in {AUSGENOMMEN} und werden künftig "
-              f"übergangen.")
+        print(f"\n  {zahl} Fassungen von Hand ausgenommen"
+              f"{f', {geholt} davon zurückgeholt' if geholt else ''}.")
+        print(f"  Die Ausnahmen stehen in {AUSGENOMMEN} und werden "
+              f"künftig übergangen.")
         return 0
 
     print("\n  Die knappsten Fälle (dort ist die Entscheidung am "
