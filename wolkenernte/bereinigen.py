@@ -146,6 +146,51 @@ def _zusammenfuehren(bestand: Bestand, behalten_id: int,
         (behalten_id, ablegen_id))
 
 
+#: Welche Spalten einer Bildzeile der Rückweg braucht.
+SPALTEN = ("groesse", "pruefsumme", "pfad", "aufgenommen", "breite",
+           "laenge", "titel", "beschreibung", "favorit", "papierkorb",
+           "archiviert")
+
+
+def _zeile_lesen(bestand: Bestand, pfad: str) -> dict | None:
+    """Alles, was zu dieser Datei in der Datenbank steht."""
+    zeile = bestand.db.execute(
+        f"SELECT {', '.join(SPALTEN)} FROM bild WHERE pfad = ?",
+        (pfad,)).fetchone()
+    if zeile is None:
+        return None
+    eintrag = dict(zip(SPALTEN, zeile))
+    kennung = bestand.db.execute(
+        "SELECT id FROM bild WHERE pfad = ?", (pfad,)).fetchone()[0]
+    eintrag["alben"] = [n for (n,) in bestand.db.execute(
+        "SELECT a.name FROM album a JOIN bild_album ba "
+        "ON ba.album_id = a.id WHERE ba.bild_id = ?", (kennung,))]
+    eintrag["schlagworte"] = [
+        (n, q, s) for n, q, s in bestand.db.execute(
+            "SELECT s.name, bs.quelle, bs.sicherheit FROM schlagwort s "
+            "JOIN bild_schlagwort bs ON bs.schlagwort_id = s.id "
+            "WHERE bs.bild_id = ?", (kennung,))]
+    return eintrag
+
+
+def _zeile_schreiben(bestand: Bestand, eintrag: dict) -> None:
+    """Eine Zeile aus dem Protokoll wiederherstellen."""
+    werte = [eintrag.get(spalte) for spalte in SPALTEN]
+    bestand.db.execute(
+        f"INSERT OR IGNORE INTO bild ({', '.join(SPALTEN)}) "
+        f"VALUES ({', '.join('?' * len(SPALTEN))})", werte)
+    kennung = bestand.db.execute(
+        "SELECT id FROM bild WHERE pfad = ?",
+        (eintrag.get("pfad"),)).fetchone()
+    if kennung is None:
+        return
+    for name in eintrag.get("alben") or []:
+        bestand.album_zuordnen(kennung[0], name)
+    for name, quelle, sicherheit in eintrag.get("schlagworte") or []:
+        bestand.schlagwort_setzen(kennung[0], name, quelle=quelle,
+                                  sicherheit=sicherheit)
+
+
 def ausfuehren(archiv: Path, vorschlaege: list[Vorschlag]) -> tuple[int, list[str]]:
     """Die Vorschläge umsetzen: verschieben, zusammenführen, protokollieren.
 
@@ -176,6 +221,15 @@ def ausfuehren(archiv: Path, vorschlaege: list[Vorschlag]) -> tuple[int, list[st
                     "lauf": lauf, "abgelegt": vorschlag.ablegen,
                     "behalten": vorschlag.behalten,
                     "grund": vorschlag.grund,
+                    # **Die ganze Zeile, nicht nur der Pfad.** Ein
+                    # erster Entwurf merkte sich nur, welche Datei wohin
+                    # wanderte. Der Rückweg holte die Dateien dann zwar
+                    # zurück, aber die Datenbankzeilen nicht – am
+                    # 03.12.2026 lagen danach 1.159 Fotos auf der Platte
+                    # und waren in der Oberfläche unsichtbar. Ein
+                    # Rückweg, der einen widersprüchlichen Zustand
+                    # hinterlässt, ist keiner.
+                    "zeile": _zeile_lesen(bestand, vorschlag.ablegen),
                 }, ensure_ascii=False) + "\n")
                 mit.flush()
                 shutil.move(str(quelle), str(ziel))
@@ -209,23 +263,78 @@ def zurueck(archiv: Path) -> tuple[int, list[str]]:
     zurueckgeholt, misslungen = 0, []
     zeilen = [json.loads(z) for z in
               protokoll.read_text("utf-8").splitlines() if z.strip()]
-    for eintrag in reversed(zeilen):
-        quelle = archiv / ABGELEGT / eintrag["abgelegt"]
-        ziel = archiv / eintrag["abgelegt"]
-        if not quelle.is_file():
-            continue
-        if ziel.exists():
-            misslungen.append(f"{eintrag['abgelegt']}: Platz schon belegt")
-            continue
-        try:
-            ziel.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(quelle), str(ziel))
+
+    with Bestand(archiv) as bestand:
+        for eintrag in reversed(zeilen):
+            quelle = archiv / ABGELEGT / eintrag["abgelegt"]
+            ziel = archiv / eintrag["abgelegt"]
+            if not quelle.is_file():
+                continue
+            if ziel.exists():
+                misslungen.append(
+                    f"{eintrag['abgelegt']}: Platz schon belegt")
+                continue
+            try:
+                ziel.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(quelle), str(ziel))
+            except OSError as fehler:
+                misslungen.append(f"{eintrag['abgelegt']}: {fehler}")
+                continue
+            # **Die Zeile gehört zur Datei.** Ohne sie liegt das Bild
+            # zwar wieder da, ist in der Oberfläche aber unsichtbar.
+            if eintrag.get("zeile"):
+                _zeile_schreiben(bestand, eintrag["zeile"])
+            elif not _notduerftig(bestand, archiv, ziel,
+                                  eintrag.get("behalten")):
+                misslungen.append(
+                    f"{eintrag['abgelegt']}: Datei zurück, Zeile nicht")
             zurueckgeholt += 1
-        except OSError as fehler:
-            misslungen.append(f"{eintrag['abgelegt']}: {fehler}")
+        bestand.sichern()
+
     if zurueckgeholt:
         protokoll.rename(protokoll.with_suffix(".jsonl.zurueckgenommen"))
     return zurueckgeholt, misslungen
+
+
+def _notduerftig(bestand: Bestand, archiv: Path, datei: Path,
+                 partner: str | None) -> bool:
+    """Eine Zeile anlegen, wenn das Protokoll keine mitbringt.
+
+    **Für Protokolle von vor dieser Fassung.** Die kannten nur Pfade;
+    nach dem Rückweg lagen die Dateien wieder da und waren in der
+    Oberfläche unsichtbar. Hier wird nachgeholt, was geht: Größe und
+    Prüfsumme aus der Datei selbst, Alben und Schlagwörter von der
+    Fassung, zu deren Gunsten abgelegt worden war – es ist dieselbe
+    Aufnahme, also gehören ihr dieselben Zuordnungen.
+
+    Das Aufnahmedatum fehlt danach noch; ``wolkenernte datum`` trägt
+    es nach. Vollständig ist nur der neue Weg.
+    """
+    from .archiv import _pruefsumme
+
+    try:
+        groesse = datei.stat().st_size
+        summe = _pruefsumme(datei)
+    except OSError:
+        return False
+    pfad = str(datei.relative_to(archiv))
+    kennung = bestand.bild_merken(groesse, summe, pfad=pfad)
+    if not partner:
+        return True
+
+    partnerzeile = bestand.db.execute(
+        "SELECT id FROM bild WHERE pfad = ?", (partner,)).fetchone()
+    if partnerzeile is None:
+        return True
+    for tabelle, spalte in (("bild_album", "album_id"),
+                            ("bild_schlagwort", "schlagwort_id")):
+        weiteres = (", quelle, sicherheit"
+                    if tabelle == "bild_schlagwort" else "")
+        bestand.db.execute(
+            f"INSERT OR IGNORE INTO {tabelle} (bild_id, {spalte}{weiteres}) "
+            f"SELECT ?, {spalte}{weiteres} FROM {tabelle} WHERE bild_id = ?",
+            (kennung, partnerzeile[0]))
+    return True
 
 
 def bericht(archiv: Path, *, wirklich: bool = False,

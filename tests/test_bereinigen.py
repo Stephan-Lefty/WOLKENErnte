@@ -208,6 +208,85 @@ class EinArchivMitZweiFassungen(unittest.TestCase):
         self.assertEqual((self.archiv / self.schlecht).read_bytes(), vorher,
                          "die zurückgeholte Datei hat sich verändert")
 
+    def test_zurueck_holt_auch_die_datenbankzeile(self) -> None:
+        """**Der Fehler vom 03.12.2026, und der Test, der fehlte.**
+
+        Der Rückweg holte die Dateien zurück, die Datenbankzeilen aber
+        nicht. Danach lagen 1.159 Fotos auf der Platte und waren in der
+        Oberfläche unsichtbar – ein widersprüchlicher Zustand, den der
+        Anwender von Hand hätte auflösen müssen. Die Tests prüften
+        damals nur, ob die *Datei* wieder da ist.
+        """
+        gut, schlecht = self._paar()
+        with Bestand(self.archiv) as bestand:
+            bestand.album_zuordnen(schlecht, "Nordsee 2023")
+            bestand.schlagwort_setzen(schlecht, "Strand", quelle="bild")
+            bestand.sichern()
+
+        ausfuehren(self.archiv, planen(self.archiv)[0])
+        zurueck(self.archiv)
+
+        db = sqlite3.connect(self.archiv / ".wolkenernte/bestand.db")
+        self.addCleanup(db.close)
+        zeile = db.execute("SELECT id FROM bild WHERE pfad = ?",
+                           (self.schlecht,)).fetchone()
+        self.assertIsNotNone(
+            zeile, "die Datei ist zurück, die Datenbankzeile nicht – "
+                   "das Bild wäre in der Oberfläche unsichtbar")
+        alben = [n for (n,) in db.execute(
+            "SELECT a.name FROM album a JOIN bild_album ba "
+            "ON ba.album_id = a.id WHERE ba.bild_id = ?", (zeile[0],))]
+        self.assertIn("Nordsee 2023", alben)
+        worte = [n for (n,) in db.execute(
+            "SELECT s.name FROM schlagwort s JOIN bild_schlagwort bs "
+            "ON bs.schlagwort_id = s.id WHERE bs.bild_id = ?", (zeile[0],))]
+        self.assertIn("Strand", worte)
+
+    def test_nach_dem_rueckweg_stimmen_datei_und_zeile_ueberein(self) -> None:
+        """Die Zahl, an der es aufgefallen ist."""
+        from wolkenernte.archiv import medien
+
+        self._paar()
+        ausfuehren(self.archiv, planen(self.archiv)[0])
+        zurueck(self.archiv)
+
+        db = sqlite3.connect(self.archiv / ".wolkenernte/bestand.db")
+        self.addCleanup(db.close)
+        zeilen = db.execute("SELECT COUNT(*) FROM bild").fetchone()[0]
+        self.assertEqual(len(medien(self.archiv)), zeilen)
+
+    def test_ein_altes_protokoll_sagt_was_fehlt(self) -> None:
+        """Protokolle von vor dieser Fassung kennen die Zeile nicht.
+
+        Dann kommt die Datei zurück und der Anwender erfährt, dass er
+        nachträglich erfassen muss – statt es nie zu erfahren.
+        """
+        import json
+
+        self._paar()
+        ausfuehren(self.archiv, planen(self.archiv)[0])
+        protokoll = self.archiv / PROTOKOLL
+        alt = [json.loads(z) for z in
+               protokoll.read_text("utf-8").splitlines() if z.strip()]
+        for eintrag in alt:
+            eintrag.pop("zeile", None)
+        protokoll.write_text(
+            "\n".join(json.dumps(e, ensure_ascii=False) for e in alt) + "\n",
+            "utf-8")
+
+        zahl, fehler = zurueck(self.archiv)
+        self.assertEqual(zahl, 1)
+        self.assertEqual(fehler, [])
+        self.assertTrue((self.archiv / self.schlecht).is_file())
+
+        # Notdürftig, aber sichtbar: Zeile da, Alben vom Partner.
+        db = sqlite3.connect(self.archiv / ".wolkenernte/bestand.db")
+        self.addCleanup(db.close)
+        zeile = db.execute("SELECT id FROM bild WHERE pfad = ?",
+                           (self.schlecht,)).fetchone()
+        self.assertIsNotNone(zeile, "auch ohne Protokollzeile muss das "
+                                    "Bild wieder sichtbar werden")
+
     def test_zurueck_ueberschreibt_nichts(self) -> None:
         """Steht am alten Platz schon etwas, bleibt es stehen."""
         self._paar()
