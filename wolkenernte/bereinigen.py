@@ -203,9 +203,15 @@ def _zusammenfuehren(bestand: Bestand, behalten_id: int,
 
 
 #: Welche Spalten einer Bildzeile der Rückweg braucht.
+#: **Der Fingerabdruck gehört dazu.** Er fehlte im ersten Entwurf, und
+#: die Folge war still und böse: Eine wiederhergestellte Zeile ohne
+#: Fingerabdruck fällt aus der Doppelgängersuche heraus. Nach dem
+#: Rückweg am 04.12.2026 fand der nächste Lauf nur noch 185 Gruppen
+#: statt 1.332 – die zurückgeholten Bilder waren für ihn unsichtbar,
+#: und nichts hat das gemeldet.
 SPALTEN = ("groesse", "pruefsumme", "pfad", "aufgenommen", "breite",
            "laenge", "titel", "beschreibung", "favorit", "papierkorb",
-           "archiviert")
+           "archiviert", "fingerabdruck")
 
 
 def _zeile_lesen(bestand: Bestand, pfad: str) -> dict | None:
@@ -375,6 +381,16 @@ def _notduerftig(bestand: Bestand, archiv: Path, datei: Path,
         return False
     pfad = str(datei.relative_to(archiv))
     kennung = bestand.bild_merken(groesse, summe, pfad=pfad)
+
+    # **Ohne Fingerabdruck ist das Bild für die Doppelgängersuche
+    # unsichtbar.** Er lässt sich aus der Datei selbst nachrechnen,
+    # also wird er es hier auch.
+    from .aehnlich import fingerabdruck
+
+    abdruck = fingerabdruck(datei)
+    if abdruck is not None:
+        bestand.fingerabdruck_merken(kennung, abdruck)
+
     if not partner:
         return True
 

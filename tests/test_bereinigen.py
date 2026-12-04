@@ -416,3 +416,76 @@ class DieKnappstenZuerst(unittest.TestCase):
 
         self.assertEqual(
             _abstand(Fassung("a", 0, 0, 0), Fassung("b", 0, 0, 0)), 0.0)
+
+
+@unittest.skipUnless(HAT_PILLOW, "ohne Pillow")
+class DerFingerabdruckGehoertZurZeile(unittest.TestCase):
+    """**Ohne ihn ist das Bild für die Doppelgängersuche unsichtbar.**
+
+    Der erste Entwurf des Rückwegs vergaß ihn. Die Folge war still und
+    böse: Nach dem Rückweg am 04.12.2026 fand der nächste Aufräumlauf
+    nur noch 185 Gruppen statt 1.332 – die zurückgeholten Bilder
+    zählten nicht mehr mit, und nichts hat das gemeldet. Ein Fehler,
+    der nichts fehlschlagen lässt, sondern nur weniger findet, ist der
+    unangenehmste von allen.
+    """
+
+    def setUp(self) -> None:
+        self.archiv = Path(tempfile.mkdtemp(prefix="we-abdruck-"))
+        self.gut = "2024/a.jpg"
+        self.schlecht = "2024/a-2.jpg"
+        for pfad, guete, nummer in ((self.gut, 95, 31), (self.schlecht, 25, 32)):
+            datei = self.archiv / pfad
+            datei.parent.mkdir(parents=True, exist_ok=True)
+            datei.write_bytes(_foto(1, guete=guete))
+            with Bestand(self.archiv) as bestand:
+                from wolkenernte.aehnlich import fingerabdruck
+
+                kennung = bestand.bild_merken(
+                    datei.stat().st_size, nummer, pfad=pfad)
+                bestand.fingerabdruck_merken(kennung, fingerabdruck(datei))
+                bestand.sichern()
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.archiv, ignore_errors=True)
+
+    def test_er_steht_in_den_gesicherten_spalten(self) -> None:
+        from wolkenernte.bereinigen import SPALTEN
+
+        self.assertIn("fingerabdruck", SPALTEN)
+
+    def test_nach_dem_rueckweg_findet_der_plan_wieder_dieselbe_gruppe(self):
+        """Der Test, der den stillen Verlust bemerkt."""
+        vorher = len(planen(self.archiv)[0])
+        self.assertEqual(vorher, 1)
+
+        ausfuehren(self.archiv, planen(self.archiv)[0])
+        zurueck(self.archiv)
+
+        nachher, gruppen = planen(self.archiv)
+        self.assertEqual(gruppen, 1,
+                         "die Gruppe ist nach dem Rückweg verschwunden – "
+                         "einer Zeile fehlt der Fingerabdruck")
+        self.assertEqual(len(nachher), vorher)
+
+    def test_auch_die_notduerftige_zeile_bekommt_einen(self) -> None:
+        """Für Protokolle von vor dieser Fassung."""
+        import json
+
+        ausfuehren(self.archiv, planen(self.archiv)[0])
+        protokoll = self.archiv / PROTOKOLL
+        alt = [json.loads(z) for z in
+               protokoll.read_text("utf-8").splitlines() if z.strip()]
+        for eintrag in alt:
+            eintrag.pop("zeile", None)
+        protokoll.write_text(
+            "\n".join(json.dumps(e, ensure_ascii=False) for e in alt) + "\n",
+            "utf-8")
+        zurueck(self.archiv)
+
+        db = sqlite3.connect(self.archiv / ".wolkenernte/bestand.db")
+        self.addCleanup(db.close)
+        abdruck, = db.execute(
+            "SELECT fingerabdruck FROM bild WHERE pfad = ?",
+            (self.schlecht,)).fetchone()
+        self.assertIsNotNone(abdruck)
